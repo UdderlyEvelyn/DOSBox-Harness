@@ -71,13 +71,32 @@ makes the consumer's own history the record of truth;
 `DBH_HARNESS_ROOT` pointing at a live sibling remains available as
 an explicit development override, never the default.
 
+**Trigger to update:** consumers sync at gate entry, not by hand.
+CFlat's `tools/fetch-dosbox-harness.sh --sync-head` (invoked once
+per gate run from `tools/test.sh` and `tools/test-guest.sh`)
+advances the pin to the sibling repo's **committed HEAD** when it
+is a descendant of the pin — never the worktree, so uncommitted
+harness WIP cannot leak in — after validating the staged tree with
+its own `make check`, under a flock. Already-at-HEAD and
+no-sibling-repo are no-ops (the pin stands); a non-descendant HEAD
+(history rewrite) refuses and needs a deliberate `--update-pin`.
+This is safe only under the maintainer contract below: harness
+HEAD is always green.
+
 ## Maintainer release procedure (harness repo)
+
+**Stable-HEAD contract:** `main` must always be green — never commit
+to main with a failing `make check` or smoke. Consumers auto-sync
+to committed HEAD at gate entry; a red HEAD would be pulled into
+their vendored trees (the staged `make check` in their fetch script
+is the mechanical backstop, but do not rely on it).
 
 1. If Papers-Please changed: `./tools/fetch-papers-please.sh
    --update-pin`, verify `make fetch-papers-please`.
-2. `make check` and `make smoke`.
+2. `make check` and `make smoke` — both green *before* committing.
 3. `make stamp` (local gate state; not committed).
 4. Commit (pin manifest + vendored file travel together), tag
    the release (e.g. `v0.2.0`), push.
-5. Consumers update per Mode 1 (pull or checkout the tag) or
-   Mode 2 (bump pin + refetch).
+5. Consumers update per Mode 1 (pull or checkout the tag), Mode 2
+   manual bump, or automatically via their `--sync-head` trigger
+   at the next gate run.

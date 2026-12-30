@@ -16,6 +16,11 @@ Read `README.md` (rules + quick start) and `docs/DESIGN.md`
 - **Preserve before delete.** Copy guest logs out of a stage into the
   run-id log dir before deleting the stage. Reaping removes
   registry/pid/status only — never logs.
+- **HEAD is always green.** Consumers pinned-vendor this repo and
+  auto-sync to committed HEAD at gate entry (see
+  `docs/UPDATING.md`); never commit to main with failing
+  `make check`/smoke, and never rely on consumers having your
+  uncommitted worktree — sync fetches committed HEAD only, by design.
 - **Record harness provenance.** Every launch fingerprints the
   harness's own `lib/`+`tools/` (Papers-Please when available,
   embedded identical fallback otherwise) into the registry and

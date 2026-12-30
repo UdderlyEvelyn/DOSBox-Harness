@@ -126,6 +126,30 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_MCP_PORT` | unset | DOSBox-X MCP/debug server port. |
 | `DBH_DOSBOX_EXTRA_SETS` / `…_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch`. |
 
+## Maintainer contract
+
+Consuming projects vendor this harness at a pinned commit and
+advance the pin by syncing to committed HEAD at gate entry, so:
+
+- **`main` HEAD is always green.** Never commit to `main` with a
+  failing `make check` or smoke test. Consumers trust HEAD as
+  tested code (their fetch script re-validates with a staged
+  `make check` as a backstop, but the contract is the maintainer's).
+- **Interfaces are stable:** `lib/`+`tools/` paths, `DBH_*` env
+  names (legacy `F9X_*` aliases kept), registry/summary formats
+  (additive fields only). Breaking changes need a major version
+  bump and a MIGRATION note.
+- **Uncommitted work is never consumer-visible by default** —
+  sync fetches committed HEAD only (`git archive`), never the
+  worktree. Live-sibling sourcing remains an explicit development
+  override (`DBH_HARNESS_ROOT`), never the consumer default.
+- **Bundled dependencies travel with the pin:** a Papers-Please
+  bump is `tools/fetch-papers-please.sh --update-pin` + commit
+  (manifest + vendored file together), verified by
+  `make fetch-papers-please`.
+
+Full update/rollback procedures: `docs/UPDATING.md`.
+
 ## Name
 
 `DOSBox-Harness` (this directory) over the more literal
