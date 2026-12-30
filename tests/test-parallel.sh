@@ -124,6 +124,21 @@ else
     bad "default jobs auto (rc=$rc): $out"
 fi
 
+# --- single-CPU floor: auto still runs at least one at a time -------------------
+if command -v taskset >/dev/null 2>&1; then
+    out="$(taskset -c 0 "$ROOT/tools/run-parallel.sh" --jobs auto --no-dump-logs \
+            --work-root "$TMP/work" --stage-template "$TMP/template" \
+            --worker solo="$TMP/workers/ok-worker.sh" 2>&1)"
+    rc=$?
+    if [[ "$rc" == 0 ]] && case "$out" in *"jobs=auto -> 1 "*"PASS solo"*) true ;; *) false ;; esac; then
+        note "--jobs auto on a single pinned CPU resolves to 1 and still runs the worker"
+    else
+        bad "single-CPU auto jobs (rc=$rc): $out"
+    fi
+else
+    echo "ok - taskset absent, single-CPU parallel test skipped"
+fi
+
 if (( fail )); then
     echo "test-parallel: FAILURES" >&2
     exit 1

@@ -300,6 +300,23 @@ check "auto_jobs honours DBH_JOBS_MAX cap" \
     bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$(DBH_JOBS_MAX=2 dbh_auto_jobs)" -le 2 ]]' _ "$ROOT"
 check "auto_jobs honours explicit per-instance estimate" \
     bash -c 'source "$1/lib/dosbox-harness.sh"; DBH_JOB_MEM_MB=999999 dbh_auto_jobs >/dev/null; [[ "$DBH_JOBS_PER_INSTANCE_MB" == 999999 && "$DBH_JOBS_RESOLVED" == 1 ]]' _ "$ROOT"
+# Single-CPU / degenerate-host floor: always at least one worker.
+check "jobs_for: 1 CPU under heavy load still 1" \
+    test "$(dbh_jobs_for_resources 1 99999 256 9.9 8 1)" = 1
+check "jobs_for: reserve > cpus still 1" \
+    test "$(dbh_jobs_for_resources 4 99999 256 0 8 99)" = 1
+check "jobs_for: tiny memory still 1 (oversubscribe, never 0)" \
+    test "$(dbh_jobs_for_resources 8 1 256 0 8 1)" = 1
+check "jobs_for: max_jobs=0 clamped to 1" \
+    test "$(dbh_jobs_for_resources 8 99999 256 0 0 1)" = 1
+check "auto_jobs: DBH_JOBS_MAX=0 still resolves 1" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$(DBH_JOBS_MAX=0 dbh_auto_jobs)" == 1 ]]' _ "$ROOT"
+if command -v taskset >/dev/null 2>&1; then
+    check "auto_jobs on a single pinned CPU (taskset) is 1" \
+        bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$(taskset -c 0 bash -c "source \"$1/lib/dosbox-harness.sh\"; dbh_auto_jobs" _ "$1")" == 1 ]]' _ "$ROOT"
+else
+    echo "ok - taskset absent, single-CPU taskset test skipped"
+fi
 
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
