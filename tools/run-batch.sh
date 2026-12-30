@@ -104,9 +104,13 @@ done
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || { echo "--timeout must be a non-negative integer" >&2; exit 2; }
 
 # One composed trap: preserve guest logs out of the stage FIRST (the
-# stage may be deleted by cleanup), then kill only this session.
+# stage may be deleted by cleanup), write the per-run summary while
+# the launch globals are still set, then kill only this session.
 cleanup_all() {
     dbh_preserve_logs
+    if [[ -n "${DBH_DOSBOX_REGISTRY:-}" ]]; then
+        dbh_write_run_summary "$TIMEOUT" "${DBH_RUN_STATUS:-interrupted}" || true
+    fi
     dbh_cleanup
     dbh_stage_cleanup
 }
@@ -204,16 +208,16 @@ else
     fi
 fi
 
-# Preserve BEFORE cleanup deletes an owned stage.
-dbh_preserve_logs
-dbh_cleanup
-dbh_stage_cleanup
+# Preserve + summarize BEFORE cleanup deletes an owned stage.
+DBH_RUN_STATUS="$status"
+cleanup_all
 trap - EXIT INT TERM HUP
 
 echo "run_id=$DBH_RUN_ID"
 echo "batch_status=$status"
 echo "batch_log=$LOG"
 echo "batch_trace=$DBH_LOG_DIR/$DBH_TRACE_NAME"
+echo "batch_summary=$DBH_LOG_DIR/summary.txt"
 echo "outcome: $(dbh_outcome_label "$status")"
 echo "--- trace ---"
 cat "$DBH_LOG_DIR/$DBH_TRACE_NAME" 2>/dev/null || cat "$TRACE" 2>/dev/null || echo NO_TRACE

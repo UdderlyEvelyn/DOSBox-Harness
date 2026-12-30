@@ -12,18 +12,25 @@ worker's `TMPDIR`, and the DOS 8.3 guest trace/batch names.
 
 ## The rules it enforces
 
-1. **One mount, one live session.** Every launch registers itself in
-   `build/dosbox-runs/`. A new launch refuses to start while a
-   registered session's owner is alive — staging underneath a live
-   mount corrupts the guest's view of its files. The opt-out
-   (`DBH_ALLOW_CONCURRENT=1`) is for genuinely separate stage clones.
+1. **One mount, one live session (per stage).** Every launch
+   registers itself in `build/dosbox-runs/` with the stage it
+   mounts. A new launch refuses to start only while a live session
+   owns the *same* stage — staging underneath a live mount corrupts
+   the guest's view of its files — so runs on distinct stage clones
+   proceed in parallel with no opt-out. Unknown-stage launches and
+   legacy registries without a recorded stage stay conservative
+   (refuse on any live owner); `DBH_ALLOW_CONCURRENT=1` remains the
+   explicit opt-out for genuinely shared mounts.
 2. **Prepare once, clone per worker.** Parallel batches build/stage a
    shared template once, then give each worker a reflink clone
    (`cp -a --reflink=always`, plain-copy fallback). Workers never
    build or stage underneath each other.
 3. **Logs are preserved; stages are not.** Guest logs are copied out
    of the stage into the run's log dir *before* the (possibly deleted)
-   stage goes away. Parallel batches keep every worker log under
+   stage goes away, and `run-batch.sh` writes a per-run
+   `summary.txt` there (run-id, stage, log, timeout, exit status,
+   outcome, timestamps — triage a failure from the log dir alone).
+   Parallel batches keep every worker log under
    `build/regression-work/<run-id>/<worker>/` forever; stage clones
    are deleted unless `--keep-work`. Orphan reaping deletes only
    registry/pid/status files — never logs.
@@ -97,7 +104,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_PROJECT_ROOT` | derived from lib location | Root that owns `build/` (stage/logs/registry bases). Set this when sourcing from another project. |
 | `DBH_RUN_DIR` | `<root>/build/dosbox-runs` | Session registry. |
 | `DBH_STAGE_BASE` / `DBH_LOG_BASE` / `DBH_CAPTURE_BASE` / `DBH_WORK_BASE` | `<root>/build/{stage,logs,captures,regression-work}` | Per-run-id stores. |
-| `DBH_ALLOW_CONCURRENT` | unset | `1` = opt out of the one-mount guard (separate clones only). |
+| `DBH_ALLOW_CONCURRENT` | unset | `1` = opt out of the per-stage guard (genuinely shared mounts only; distinct stage clones need no opt-out). |
 | `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
 | `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |

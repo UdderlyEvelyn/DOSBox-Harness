@@ -108,11 +108,27 @@ echo x > "$DBH_RUN_DIR/dosbox-fake-123.status"
 mkdir -p "$TMP/proj/build/logs/fake-123"
 echo "precious log" > "$TMP/proj/build/logs/fake-123/dosbox-x.log"
 
-check_not "guard refuses while owner alive" dbh_guard_concurrent
+check_not "guard refuses any live owner when stage unknown (conservative)" \
+    env -u DBH_STAGE_ROOT bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
 check "guard opt-out allows concurrent" \
-    env DBH_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
+    env -u DBH_STAGE_ROOT DBH_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
 check "legacy F9X opt-out allows concurrent" \
-    env F9X_DOSBOX_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
+    env -u DBH_STAGE_ROOT F9X_DOSBOX_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
+# Per-stage guard (from CFlat): same stage refuses, distinct stage allows.
+check_not "guard refuses live owner of the SAME stage" \
+    dbh_guard_concurrent "$TMP/proj/build/bootroot"
+check "guard allows live owner of a DISTINCT stage" \
+    dbh_guard_concurrent "$TMP/proj/build/other-stage"
+check "guard allows distinct stage with trailing slash" \
+    dbh_guard_concurrent "$TMP/proj/build/other-stage/"
+# Legacy registry without a stage field cannot prove distinctness: refuse.
+legacy_reg="$DBH_RUN_DIR/dosbox-legacy-9.run"
+{ echo "owner_pid=$$"; echo "owner_start=$start"; echo "sid=999"; } > "$legacy_reg"
+check_not "guard refuses unknown-stage legacy registry for any stage" \
+    dbh_guard_concurrent "$TMP/proj/build/other-stage"
+rm -f "$legacy_reg"
+check "guard allows distinct stage again after legacy registry removed" \
+    dbh_guard_concurrent "$TMP/proj/build/other-stage"
 # Dead owner: guard passes, reap removes registry/pid/status, keeps log.
 sed -i 's/^owner_start=.*/owner_start=bogus/' "$reg"
 check "guard passes with dead owner" dbh_guard_concurrent
@@ -142,6 +158,19 @@ check "guest log preserved into log dir" \
 check "trace preserved into log dir" test -f "$DBH_LOG_DIR/$DBH_TRACE_NAME"
 dbh_preserve_logs "$DBH_STAGE_ROOT/MISSING.TXT"
 check "preserving a missing file is non-fatal" test -f "$DBH_LOG_DIR/FREE9X.LOG"
+
+# --- per-run summary (from CFlat) ---------------------------------------------
+DBH_DOSBOX_LOG="$DBH_LOG_DIR/dosbox-x.log"
+DBH_DOSBOX_SID="424242"
+check "summary writes" dbh_write_run_summary 30 124
+check "summary has run_id/stage/status/outcome" \
+    bash -c 'grep -qx "run_id=$1" "$2/summary.txt" && grep -qx "stage=$3" "$2/summary.txt" && grep -qx "exit_status=124" "$2/summary.txt" && grep -q "outcome=hung" "$2/summary.txt" && grep -qx "timeout=30" "$2/summary.txt" && grep -q "^finished=" "$2/summary.txt" && grep -qx "sid=424242" "$2/summary.txt"' \
+    _ "$DBH_RUN_ID" "$DBH_LOG_DIR" "$DBH_STAGE_ROOT"
+( dbh_write_run_summary 30 0 )
+check "summary status updated to clean exit" \
+    grep -qx "exit_status=0" "$DBH_LOG_DIR/summary.txt"
+check "no summary temp files left behind" \
+    bash -c 'shopt -s nullglob; f=("$1"/summary.txt.tmp.*); ((${#f[@]}==0))' _ "$DBH_LOG_DIR"
 
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \

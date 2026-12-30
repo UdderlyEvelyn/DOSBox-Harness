@@ -6,10 +6,13 @@ Read `README.md` (rules + quick start) and `docs/DESIGN.md`
 
 ## Standing rules
 
-- **One mount, one live session.** Never build or stage under a live
-  mount; the registry guard (`dbh_guard_concurrent`) exists because
-  doing so corrupted guest views in Free9x. Parallel work = prepare
-  once, clone per worker, opt out of the guard only on clones.
+- **One mount, one live session (per stage).** Never build or stage
+  under a live mount; the registry guard (`dbh_guard_concurrent`)
+  refuses a same-stage live owner because doing so corrupted guest
+  views in Free9x. Parallel work = prepare once, clone per worker;
+  distinct stages run concurrently, unknown/legacy stages refuse
+  conservatively, and `DBH_ALLOW_CONCURRENT=1` stays the explicit
+  opt-out for genuinely shared mounts.
 - **Preserve before delete.** Copy guest logs out of a stage into the
   run-id log dir before deleting the stage. Reaping removes
   registry/pid/status only — never logs.

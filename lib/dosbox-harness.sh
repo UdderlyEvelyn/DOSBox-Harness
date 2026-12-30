@@ -74,6 +74,9 @@ DBH_DOSBOX_PIDFILE=""
 DBH_DOSBOX_STATUSFILE=""
 DBH_DOSBOX_REGISTRY=""
 DBH_DOSBOX_CAPTURE_DIR=""
+DBH_DOSBOX_LOG=""
+DBH_RUN_LABEL="${DBH_RUN_LABEL:-}"
+DBH_RUN_STATUS=""
 DBH_DOSBOX_SF2="${DBH_DOSBOX_SF2:-}"
 DBH_TRACE_NAME="${DBH_TRACE_NAME:-}"
 DBH_BATCH_NAME="${DBH_BATCH_NAME:-}"
@@ -140,6 +143,7 @@ dbh_new_run_id() {
 # under DBH_STAGE_BASE -- exactly Free9x's ownership rule.
 dbh_run_setup() {
     local label="${1:-run}"
+    DBH_RUN_LABEL="${DBH_RUN_LABEL:-$label}"
     if [[ -z "${DBH_RUN_ID:-}" ]]; then
         DBH_RUN_ID="$(dbh_new_run_id "$label")"
     fi
@@ -396,10 +400,35 @@ dbh_reap_orphans() {
     shopt -u nullglob
 }
 
-# One-mount/one-live-session guard: refuse a launch while any
-# registered session's owner is alive.  DBH_ALLOW_CONCURRENT=1
-# (legacy F9X_DOSBOX_ALLOW_CONCURRENT=1) is the explicit opt-out,
-# for runs that genuinely use separate stage clones.
+# Lexically normalise a path for stage comparison: absolutize,
+# strip trailing slashes, resolve symlinks when the directory exists.
+_dbh_norm_path() {
+    local p="$1"
+    [[ -n "$p" ]] || return 1
+    case "$p" in
+        /*) ;;
+        *) p="$PWD/$p" ;;
+    esac
+    while [[ "$p" != "/" && "$p" == */ ]]; do
+        p="${p%/}"
+    done
+    if [[ -d "$p" ]]; then
+        (cd "$p" && pwd)
+    else
+        printf '%s\n' "$p"
+    fi
+}
+
+# One-mount/one-live-session guard, scoped per stage (folded in
+# from CFlat's test-dosbox.sh): refuse a launch only when a live
+# registered session owns the SAME stage being requested, so
+# parallel runs on distinct stage clones proceed without any
+# opt-out.  Conservative cases still refuse: no stage known for
+# this launch, or a legacy registry with no recorded stage (its
+# mount cannot be proven distinct).  DBH_ALLOW_CONCURRENT=1
+# (legacy F9X_DOSBOX_ALLOW_CONCURRENT=1) remains the explicit
+# opt-out for genuinely shared mounts.
+# Usage: dbh_guard_concurrent [stage-dir]
 dbh_guard_concurrent() {
     local allow=""
     allow="$(dbh_env ALLOW_CONCURRENT DOSBOX_ALLOW_CONCURRENT "")"
@@ -407,12 +436,22 @@ dbh_guard_concurrent() {
     [[ -n "${DBH_DOSBOX_ALLOW_CONCURRENT:-}" ]] && allow="$DBH_DOSBOX_ALLOW_CONCURRENT"
     [[ -z "$allow" && -n "${F9X_DOSBOX_ALLOW_CONCURRENT:-}" ]] && allow="$F9X_DOSBOX_ALLOW_CONCURRENT"
     [[ -n "$allow" ]] && return 0
-    local registry
+    local requested="${1:-${DBH_STAGE_ROOT:-}}"
+    local requested_norm=""
+    if [[ -n "$requested" ]]; then
+        requested_norm="$(_dbh_norm_path "$requested" || true)"
+    fi
+    local registry reg_norm
     shopt -s nullglob
     for registry in "$DBH_RUN_DIR"/*.run; do
         _dbh_read_registry "$registry" || continue
         if dbh_owner_alive "$_reg_owner_pid" "$_reg_owner_start"; then
-            echo "dbh: active session ${_reg_sid:-?} owns a staged mount${_reg_stage:+ stage=$_reg_stage}; refusing concurrent mount (see $registry). Set DBH_ALLOW_CONCURRENT=1 only for separate stage clones." >&2
+            reg_norm=""
+            [[ -n "$_reg_stage" ]] && reg_norm="$(_dbh_norm_path "$_reg_stage" || true)"
+            if [[ -n "$requested_norm" && -n "$reg_norm" && "$reg_norm" != "$requested_norm" ]]; then
+                continue  # live session on a distinct stage: parallel-safe
+            fi
+            echo "dbh: active session ${_reg_sid:-?} owns a staged mount${_reg_stage:+ stage=$_reg_stage}; refusing concurrent mount (see $registry). Set DBH_ALLOW_CONCURRENT=1 only for genuinely shared mounts." >&2
             return 1
         fi
     done
@@ -598,6 +637,7 @@ dbh_cleanup() {
         done
     fi
     DBH_DOSBOX_CAPTURE_DIR=""; F9X_DOSBOX_CAPTURE_DIR=""
+    DBH_DOSBOX_LOG=""
     DBH_DOSBOX_PID=""; DBH_DOSBOX_PGID=""; DBH_DOSBOX_SID=""
     DBH_DOSBOX_PIDFILE=""; DBH_DOSBOX_STATUSFILE=""; DBH_DOSBOX_REGISTRY=""
     F9X_DOSBOX_PID=""; F9X_DOSBOX_PGID=""; F9X_DOSBOX_SID=""
@@ -634,7 +674,8 @@ dbh_launch() {
     dbh_dosbox_command_init || return 1
     mkdir -p "$(dirname "$log")" "$DBH_RUN_DIR"
     dbh_reap_orphans
-    dbh_guard_concurrent || return 1
+    dbh_guard_concurrent "${DBH_STAGE_ROOT:-}" || return 1
+    DBH_DOSBOX_LOG="$log"
 
     [[ -n "${DBH_RUN_ID:-}" ]] || DBH_RUN_ID="$(dbh_new_run_id dosbox)"
     DBH_RUN_KEY="$DBH_RUN_ID"
@@ -756,7 +797,7 @@ dbh_launch() {
     # half-written registry.
     {
         echo "run_id=$DBH_RUN_ID"
-        echo "label=$(dbh_env RUN_LABEL DOSBOX_LABEL "")"
+        echo "label=${DBH_RUN_LABEL:-$(dbh_env RUN_LABEL DOSBOX_LABEL "")}"
         echo "stage=${DBH_STAGE_ROOT:-}"
         echo "owner_pid=$$"
         echo "owner_start=$owner_start"
@@ -848,6 +889,50 @@ dbh_outcome_label() {
         134) printf 'crash (SIGABRT / DOSBox triple fault)\n' ;;
         *) printf 'abnormal exit\n' ;;
     esac
+}
+
+# Write <log-dir>/summary.txt for this run (folded in from CFlat's
+# test-dosbox.sh per-run summary): a small key=value record kept
+# with the preserved logs after the stage is gone, so a failure can
+# be triaged from the log dir alone.  Fields mirror the registry
+# plus the outcome.  Written atomically (temp + rename); call
+# BEFORE dbh_cleanup clears the launch globals.  A non-numeric
+# status (e.g. "interrupted" from a signal trap) is recorded with
+# outcome=interrupted.
+# Usage: dbh_write_run_summary TIMEOUT_SECS STATUS
+dbh_write_run_summary() {
+    local timeout="${1:-}"
+    local status="${2:-}"
+    [[ -n "${DBH_LOG_DIR:-}" ]] || return 1
+    mkdir -p "$DBH_LOG_DIR"
+    local outcome="interrupted"
+    case "$status" in
+        0|124|134) outcome="$(dbh_outcome_label "$status")" ;;
+        ''|*[!0-9]*) outcome="interrupted" ;;
+        *) outcome="$(dbh_outcome_label "$status")" ;;
+    esac
+    local owner_start=""
+    owner_start="$(dbh_stat_field $$ 20 2>/dev/null || echo 0)"
+    local finished=""
+    finished="$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo unknown)"
+    {
+        echo "run_id=${DBH_RUN_ID:-}"
+        echo "label=${DBH_RUN_LABEL:-}"
+        echo "stage=${DBH_STAGE_ROOT:-}"
+        echo "log=${DBH_DOSBOX_LOG:-}"
+        echo "log_dir=$DBH_LOG_DIR"
+        echo "trace=${DBH_TRACE_NAME:-}"
+        echo "batch=${DBH_BATCH_NAME:-}"
+        echo "timeout=$timeout"
+        echo "exit_status=$status"
+        echo "outcome=$outcome"
+        echo "finished=$finished"
+        echo "sid=${DBH_DOSBOX_SID:-}"
+        echo "pid=${DBH_DOSBOX_PID:-}"
+        echo "owner_pid=$$"
+        echo "owner_start=$owner_start"
+    } > "$DBH_LOG_DIR/summary.txt.tmp.$$" || return 1
+    mv -f "$DBH_LOG_DIR/summary.txt.tmp.$$" "$DBH_LOG_DIR/summary.txt"
 }
 
 # --------------------------------------------------------------------------

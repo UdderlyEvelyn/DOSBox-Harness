@@ -22,13 +22,19 @@ because enforcement has edges (displays, human-driven sessions).
 A staged directory must be mounted by at most one live DOSBox-X at a
 time; building/staging under a live mount corrupts the guest's view.
 The harness registry (`build/dosbox-runs/*.run`) enforces this without
-a lockfile. Check `tools/list-runs.sh` when a directory looks locked
+a lockfile, **per stage**: a launch refuses only when a live session
+owns the same stage it wants, so runs on distinct stage clones
+proceed in parallel with no opt-out (CFlat's refinement of Free9x's
+any-live-owner guard). Unknown-stage launches and legacy registries
+without a recorded stage stay conservative and refuse on any live
+owner. Check `tools/list-runs.sh` when a directory looks locked
 before assuming corruption; an editor holding a cwd on a *deleted*
 stage inode is a common harmless cause.
 
 Parallel batches prepare the shared template **once**, verify no
-unrelated session is live, then clone per worker and set the
-concurrency opt-out only inside those isolated workers.
+live session owns the template, then clone per worker; workers run
+on their private clones (the concurrency opt-out is still set there
+as belt-and-braces, but distinct stages no longer need it).
 
 ## Cleanup
 
@@ -42,7 +48,11 @@ to the project tree (`build/logs/<run-id>/`, regression work under
 `build/regression-work/<run-id>/`) or `/var/tmp/<task>/`; verbose
 emulator logs compress with `zstd` (a single DOSBox-X log has reached
 8 GiB). Guest files must be copied out of a stage *before* that stage
-is deleted — the harness's preserved-log step exists for this.
+is deleted — the harness's preserved-log step exists for this. Each
+`run-batch.sh` run also leaves a `summary.txt` in its log dir
+(run-id, stage, log, timeout, exit status, outcome, owner/timestamps)
+so a failure can be triaged from the log dir alone after the stage
+is gone.
 
 ## Configuration gotchas
 

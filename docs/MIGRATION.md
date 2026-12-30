@@ -23,6 +23,18 @@ Free9x. What moves is the host machinery, via the alias bridge.
   `DBH_*` names. Registry files are format-compatible both ways
   (extra `run_id/label/stage` keys are ignored by old readers).
 
+Two behaviours folded in from CFlat after the bridge was built:
+the guard is now **per-stage** (`dbh_guard_concurrent [stage]` —
+a live owner of a *different* stage no longer blocks, while
+same-stage and unknown/legacy-stage launches still refuse), and
+`dbh_write_run_summary TIMEOUT STATUS` writes the per-run
+`summary.txt` (run-batch.sh calls it; other runners may adopt it
+incrementally). For Free9x's shared-bootroot interactive runs the
+recorded stage is `build/bootroot` on both sides, so protection
+there is unchanged; per-run clone workers gain parallel launches
+even without their existing `F9X_DOSBOX_ALLOW_CONCURRENT=1`
+(belt-and-braces, harmless to keep during transition).
+
 So the minimal Free9x adoption is a one-line change in the shim
 consumers source — e.g. `tools/lib/dosbox-x.sh` could become:
 

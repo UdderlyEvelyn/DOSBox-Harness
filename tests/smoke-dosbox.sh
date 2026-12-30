@@ -50,6 +50,12 @@ printf '%s\n' "$out"
 logdir="$(printf '%s\n' "$out" | sed -n 's/^batch_trace=//p' | head -1 | xargs dirname)"
 [[ -n "$logdir" && -f "$logdir/dosbox-x.log" ]] \
     || { echo "smoke-dosbox: FAIL dosbox log not preserved" >&2; exit 1; }
+[[ -f "$logdir/summary.txt" ]] \
+    || { echo "smoke-dosbox: FAIL summary.txt not written" >&2; exit 1; }
+grep -qx "exit_status=0" "$logdir/summary.txt" \
+    || { echo "smoke-dosbox: FAIL summary exit_status wrong" >&2; cat "$logdir/summary.txt" >&2; exit 1; }
+grep -q "^stage=" "$logdir/summary.txt" \
+    || { echo "smoke-dosbox: FAIL summary stage missing" >&2; exit 1; }
 grep -q "BATCH_START" "$logdir"/*.TXT "$logdir"/T* 2>/dev/null \
     || grep -rq "BATCH_START" "$logdir" \
     || { echo "smoke-dosbox: FAIL trace not preserved in $logdir" >&2; exit 1; }

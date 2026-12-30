@@ -15,7 +15,8 @@ mechanics, consumers own their guest trees.
 |---|---|
 | `tools/lib/dosbox-x.sh`: `f9x_dosbox_launch/cleanup/install_traps/alive/exit_status`, stat-field/session-pgid helpers, `kill_session` | `lib/dosbox-harness.sh`: `dbh_launch/cleanup/install_traps/alive/exit_status`, `dbh_stat_field/session_pgids/kill_session` (+ `f9x_*` aliases) |
 | Registry `build/dosbox-runs/dosbox-<pid>-<rand>.{run,pid,status}` with `owner_pid/owner_start/pid/pgid/sid/pidfile/statusfile/log` | Same dir/format, one run-id suffix for the triplet (`dosbox-<run-id>.{run,pid,status}`), plus `run_id/label/stage` fields. Legacy readers ignore unknown keys; legacy files parse unchanged. Registry written via temp+rename so concurrent readers never see a partial file. |
-| `f9x_dosbox_guard_concurrent` + `F9X_DOSBOX_ALLOW_CONCURRENT` | `dbh_guard_concurrent` + `DBH_ALLOW_CONCURRENT` (both legacy names honoured). |
+| `f9x_dosbox_guard_concurrent` + `F9X_DOSBOX_ALLOW_CONCURRENT` | `dbh_guard_concurrent [stage]` + `DBH_ALLOW_CONCURRENT` (both legacy names honoured), **per-stage** semantics folded in from CFlat's `test-dosbox.sh`: refuse only a live owner of the same stage; distinct clones run parallel without opt-out; unknown/legacy stages stay conservative. |
+| CFlat `test-dosbox.sh` per-run `summary.txt` (name/stage/memsize/timeout/exit_status/finished, written in its cleanup trap) | `dbh_write_run_summary TIMEOUT STATUS` → `<log-dir>/summary.txt` (registry-style fields plus outcome), written by `run-batch.sh` on completion and from its signal trap; atomic temp+rename like the registry. |
 | `f9x_dosbox_reap_orphans` / `tools/cleanup-dosbox-runs.sh` | `dbh_reap_orphans` / `tools/cleanup-runs.sh` (+ `list-runs.sh`). |
 | `RUN_KEY="$(basename "$0" .sh)-$$"` block copied into ~64 runners: `build/stage/$RUN_KEY` (owned, deleted unless `F9X_KEEP_STAGE`), `build/logs/$RUN_KEY` (kept) | `dbh_run_setup <label>`: mints one run-id, derives stage/log dirs and exports both `DBH_*` and `F9X_*` mirrors. Ownership rule preserved (preset stage outside the stage base is caller-owned, never deleted) and hardened (cleanup refuses paths outside harness bases). |
 | Guest `T<$$>` trace / `B<$$.BAT>` names in smoke/batch runners | Minted by `dbh_run_setup` (`DBH_TRACE_NAME`/`DBH_BATCH_NAME`), always 8.3. Uniqueness is *within the mounted stage*, which the guard guarantees has one live session. |
@@ -55,8 +56,11 @@ hello-a/<that batch>/…                       (per-worker dirs under it)
 
 ## Invariants (the load-bearing ones)
 
-1. **One mount, one live session.** The registry is the lock — no
-   lockfile. `dbh_launch` reaps orphans, then guards, then launches.
+1. **One mount, one live session (per stage).** The registry is
+   the lock — no lockfile. `dbh_launch` reaps orphans, then guards
+   the requested stage (same-stage live owner refuses; distinct
+   stages proceed; unknown/legacy stages refuse conservatively),
+   then launches.
 2. **Never stage under a live mount.** Prepare happens once, before
    workers launch, after a cross-project guard check; workers only
    ever touch their own clones.

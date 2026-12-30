@@ -130,11 +130,14 @@ WORK_ROOT="$WORK_BASE/$DBH_RUN_ID"
 mkdir -p "$WORK_ROOT" || exit 1
 echo "run-parallel: jobs=$JOBS workers=${#WORKER_LABELS[@]} work=$WORK_ROOT"
 
-# An unrelated live session aborts before the prepare phase: prepare
-# may restage the shared template, which a live mount must never see.
+# An unrelated live session on the template stage aborts before the
+# prepare phase: prepare may restage the shared template, which a
+# live mount must never see.  (Sessions on distinct stages are
+# parallel-safe under the per-stage guard; with no template the
+# guard stays conservative.)
 if [[ -n "$PREPARE_CMD" || -n "$PREPARE_SCRIPT" || -n "$STAGE_TEMPLATE" ]]; then
     if ! (unset DBH_ALLOW_CONCURRENT DBH_DOSBOX_ALLOW_CONCURRENT F9X_DOSBOX_ALLOW_CONCURRENT
-          dbh_guard_concurrent); then
+          dbh_guard_concurrent "${STAGE_TEMPLATE:-}"); then
         echo "run-parallel: another DOSBox-X session is active; refusing to prepare a parallel run" >&2
         exit 1
     fi
