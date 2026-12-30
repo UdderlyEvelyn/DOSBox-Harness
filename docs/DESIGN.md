@@ -39,11 +39,14 @@ Options considered for letting the harness leverage Papers-Please:
 | Option | Shape | Verdict |
 |---|---|---|
 | A. Sibling source (chosen) | Source `../Papers-Please/lib/papers-please.sh` when present (`$DBH_PAPERS_PLEASE_LIB` override, then harness-sibling, then project-sibling probes) | Single source of truth, zero install, matches this workspace's sibling-checkout layout (cf. CFlat → DOSBox-Harness). Bash libraries are sourced, not linked — no retooling needed. |
-| B. Vendor a pinned copy | Commit `papers-please.sh` into `lib/vendor/` with an update script | Standalone, but drifts; the vendored copy + this harness could silently diverge in hash semantics. |
+| B. Vendor a pinned copy (fetch-deps style) | Commit `papers-please.sh` into `lib/vendor/`, acquired by `tools/fetch-papers-please.sh` from the pinned commit (sibling git repo via `git show`, or the published `PP_URL` via curl) with SHA-256 verification against `deps/papers-please.pin`; bump deliberately with `--update-pin` | **Implemented as the in-repo default** (load order: `$DBH_PAPERS_PLEASE_LIB` → vendored pin → sibling probes → embedded fallback). Drift is controlled by the pin: the vendored file's hash must match the manifest (tested), so it cannot silently diverge from the pinned upstream commit. |
 | C. Installable tool | Retool Papers-Please as an installed binary/package the harness shells out to | Clean versioning, but real retooling + a distribution story for a shell library; disproportionate while consumers are sibling checkouts. Revisit if the harness ever ships standalone. |
 | D. Embed minimal subset | Duplicate just the fingerprint core (~40 lines) in `dbh` | Zero coupling, but duplicate algorithm to keep in sync. |
 
-**Implemented: A + D-lite.** A is primary; D is a fallback only —
+**Implemented: B' (fetch-deps vendored pin) + A probes + D-lite
+fallback.** The vendored pinned copy is the default load path;
+sibling probes remain for development against an unpublished
+Papers-Please HEAD; D is a fallback only —
 if no Papers-Please library is found, an embedded implementation of
 the identical `dir:`/`file:`/`glob:` spec and hashing produces
 identical fingerprints (pinned by a loaded-vs-fallback equivalence

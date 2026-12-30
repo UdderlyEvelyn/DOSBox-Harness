@@ -8,11 +8,12 @@
 SHELL := /bin/bash
 SCRIPTS := lib/dosbox-harness.sh tools/run-batch.sh tools/run-parallel.sh \
            tools/cleanup-runs.sh tools/list-runs.sh tools/stage-clone.sh \
-           tools/stamp-harness.sh \
+           tools/stamp-harness.sh tools/fetch-papers-please.sh \
+           lib/vendor/papers-please.sh \
            tests/test-lib.sh tests/test-parallel.sh tests/smoke-dosbox.sh \
            examples/worker-hello.sh examples/run-hello.sh
 
-.PHONY: test smoke demo check syntax clean-runs stamp
+.PHONY: test smoke demo check syntax clean-runs stamp fetch-papers-please
 
 test:
 	./tests/test-lib.sh
@@ -37,3 +38,8 @@ clean-runs:
 # DBH_REQUIRE_HARNESS_STAMP=1 launches to verify harness sources).
 stamp:
 	./tools/stamp-harness.sh
+
+# Fetch/verify the pinned Papers-Please library into lib/vendor/
+# (fetch-deps style; pin in deps/papers-please.pin).
+fetch-papers-please:
+	./tools/fetch-papers-please.sh --check-only

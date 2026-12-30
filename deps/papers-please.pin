@@ -1,0 +1,12 @@
+# Pinned Papers-Please dependency (fetch-deps style; see
+# tools/fetch-papers-please.sh).  Bump deliberately:
+#   tools/fetch-papers-please.sh --update-pin
+# then commit the manifest + lib/vendor/papers-please.sh together.
+PP_COMMIT=ca6728714801eccd8941411bb515f3b1eabf1a60
+PP_SHA256=bcfac72c264b5b635b97386c846c794a5dadc4c0d91b58c0a44cd4ef9fcab1e4
+PP_SOURCE_REPO=../Papers-Please
+PP_FILE=lib/papers-please.sh
+# Published at github.com/UdderlyEvelyn/Papers-Please.  PP_URL is
+# a raw-file URL template containing %COMMIT%; the fetch falls
+# back to curl when the sibling repo is absent.
+PP_URL=https://raw.githubusercontent.com/UdderlyEvelyn/Papers-Please/%COMMIT%/lib/papers-please.sh

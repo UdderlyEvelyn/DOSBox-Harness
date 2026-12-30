@@ -220,6 +220,26 @@ check "registry parser reads harness_fp/papers_please" \
 check "summary records harness_fp + papers_please" \
     bash -c 'grep -q "^harness_fp=" "$1/summary.txt" && grep -q "^papers_please=" "$1/summary.txt"' _ "$DBH_LOG_DIR"
 
+# --- fetch-deps vendor pin -------------------------------------------------------
+PIN_SHA="$(sed -n 's/^PP_SHA256=//p' "$ROOT/deps/papers-please.pin")"
+check "vendored papers-please matches pin sha256" \
+    bash -c '[[ "$(sha256sum "$1" | cut -d" " -f1)" == "$2" ]]' _ "$ROOT/lib/vendor/papers-please.sh" "$PIN_SHA"
+check "fetch-papers-please --check-only passes" \
+    "$ROOT/tools/fetch-papers-please.sh" --check-only
+check "fetch-papers-please --dest roundtrip verifies" \
+    bash -c '"$1" --dest "$2" >/dev/null && [[ "$(sha256sum "$2" | cut -d" " -f1)" == "$3" ]]' \
+    _ "$ROOT/tools/fetch-papers-please.sh" "$TMP/fetched-pp.sh" "$PIN_SHA"
+PP_URL_VAL="$(sed -n 's/^PP_URL=//p' "$ROOT/deps/papers-please.pin")"
+PP_COMMIT_VAL="$(sed -n 's/^PP_COMMIT=//p' "$ROOT/deps/papers-please.pin")"
+if [[ -n "$PP_URL_VAL" ]] && curl -fsSL --max-time 20 "${PP_URL_VAL//%COMMIT%/$PP_COMMIT_VAL}" -o "$TMP/pp-url.sh" 2>/dev/null; then
+    check "published PP_URL serves the pinned commit (hash matches)" \
+        bash -c '[[ "$(sha256sum "$1" | cut -d" " -f1)" == "$2" ]]' _ "$TMP/pp-url.sh" "$PIN_SHA"
+else
+    echo "ok - published PP_URL fetch skipped (unreachable in this environment)"
+fi
+check "harness loads the vendored Papers-Please by default" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$DBH_PP_LOADED" -eq 1 && "$DBH_PP_SOURCE" == */lib/vendor/papers-please.sh ]]' _ "$ROOT"
+
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \

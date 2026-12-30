@@ -141,6 +141,8 @@ dbh_init() {
 # harness code ran a session.  Fingerprinting itself is delegated
 # to Papers-Please when its library can be found (in order):
 #   $DBH_PAPERS_PLEASE_LIB
+#   <harness-root>/lib/vendor/papers-please.sh  (pinned, fetched by
+#     tools/fetch-papers-please.sh; see deps/papers-please.pin)
 #   <harness-root>/../Papers-Please/lib/papers-please.sh
 #   <project-root>/../Papers-Please/lib/papers-please.sh
 # If none exists, a minimal embedded fallback implements the same
@@ -154,6 +156,7 @@ _dbh_try_load_papers_please() {
     local candidates=()
     [[ -n "${DBH_PAPERS_PLEASE_LIB:-}" ]] && candidates+=("$DBH_PAPERS_PLEASE_LIB")
     candidates+=(
+        "$DBH_HARNESS_ROOT/lib/vendor/papers-please.sh"
         "$DBH_HARNESS_ROOT/../Papers-Please/lib/papers-please.sh"
         "$DBH_PROJECT_ROOT/../Papers-Please/lib/papers-please.sh"
     )

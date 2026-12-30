@@ -43,11 +43,13 @@ worker's `TMPDIR`, and the DOS 8.3 guest trace/batch names.
 5. **Harness provenance (Papers-Please).** Every launch records a
    content fingerprint of the harness's own `lib/`+`tools/` in its
    registry entry and run summary, so logs prove which harness code
-   ran a session. Fingerprinting delegates to the sibling
-   **Papers-Please** library when found (`$DBH_PAPERS_PLEASE_LIB`, then
-   `../Papers-Please` beside this repo or the consumer project);
-   otherwise a byte-identical embedded fallback is used, so the
-   harness works standalone. Optionally, `make stamp` +
+   ran a session. Fingerprinting delegates to **Papers-Please**:
+   a pinned copy is vendored at `lib/vendor/papers-please.sh`
+   (fetch-deps style — `tools/fetch-papers-please.sh` verifies it
+   against `deps/papers-please.pin`; bump with `--update-pin`),
+   with `$DBH_PAPERS_PLEASE_LIB` / sibling-checkout probes ahead of
+   an embedded byte-identical fallback, so the harness works
+   standalone. Optionally, `make stamp` +
    `DBH_REQUIRE_HARNESS_STAMP=1` make launches refuse to run when the
    harness sources no longer match the stamp (`warn` = warning only).
 6. **Headless by default.** Dummy SDL video *and* audio drivers (no
