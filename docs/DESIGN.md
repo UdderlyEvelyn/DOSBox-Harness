@@ -1,0 +1,96 @@
+# Design: what was preserved from Free9x, and why
+
+This project is a generalization, not a rewrite. Every mechanism below
+was load-bearing in Free9x (several failures were incidents — see
+`Free9x/docs/DOSBOX-HYGIENE.md`); each is preserved with its rationale
+and given a project-neutral form. Project-specific guest logic
+(Free9x's `RUN.BAT` trace knobs, HDPMI/HX staging in
+`make-boot-image.sh`, the patched-fork requirement) deliberately did
+**not** move — the harness owns host-side process/filesystem
+mechanics, consumers own their guest trees.
+
+## Free9x → DOSBox-Harness mapping
+
+| Free9x mechanism | Harness form |
+|---|---|
+| `tools/lib/dosbox-x.sh`: `f9x_dosbox_launch/cleanup/install_traps/alive/exit_status`, stat-field/session-pgid helpers, `kill_session` | `lib/dosbox-harness.sh`: `dbh_launch/cleanup/install_traps/alive/exit_status`, `dbh_stat_field/session_pgids/kill_session` (+ `f9x_*` aliases) |
+| Registry `build/dosbox-runs/dosbox-<pid>-<rand>.{run,pid,status}` with `owner_pid/owner_start/pid/pgid/sid/pidfile/statusfile/log` | Same dir/format, one run-id suffix for the triplet (`dosbox-<run-id>.{run,pid,status}`), plus `run_id/label/stage` fields. Legacy readers ignore unknown keys; legacy files parse unchanged. Registry written via temp+rename so concurrent readers never see a partial file. |
+| `f9x_dosbox_guard_concurrent` + `F9X_DOSBOX_ALLOW_CONCURRENT` | `dbh_guard_concurrent` + `DBH_ALLOW_CONCURRENT` (both legacy names honoured). |
+| `f9x_dosbox_reap_orphans` / `tools/cleanup-dosbox-runs.sh` | `dbh_reap_orphans` / `tools/cleanup-runs.sh` (+ `list-runs.sh`). |
+| `RUN_KEY="$(basename "$0" .sh)-$$"` block copied into ~64 runners: `build/stage/$RUN_KEY` (owned, deleted unless `F9X_KEEP_STAGE`), `build/logs/$RUN_KEY` (kept) | `dbh_run_setup <label>`: mints one run-id, derives stage/log dirs and exports both `DBH_*` and `F9X_*` mirrors. Ownership rule preserved (preset stage outside the stage base is caller-owned, never deleted) and hardened (cleanup refuses paths outside harness bases). |
+| Guest `T<$$>` trace / `B<$$.BAT>` names in smoke/batch runners | Minted by `dbh_run_setup` (`DBH_TRACE_NAME`/`DBH_BATCH_NAME`), always 8.3. Uniqueness is *within the mounted stage*, which the guard guarantees has one live session. |
+| `run-regression.sh` parallel half: guard → prepare once → reflink-clone bootroot per fixture → bounded concurrency → per-fixture `test.log` under `build/regression-work/<date>-<pid>/`, stage deleted, logs kept | `tools/run-parallel.sh`: same shape, generalized inputs (`--prepare`/`--prepare-script`, `--stage-template`, `--worker LABEL=SCRIPT`), run-id work root, worker env contract. `jobs=1` uses the same clone machinery sequentially (Free9x keeps its shared-bootroot sequential path until migrated). |
+| `run-dosbox-batch.sh`: generated batch, `--env/--stop-marker/--timeout`, status mapping (evidence=0, timeout=124, else recorded status) | `tools/run-batch.sh`: same CLI/semantics plus `--stage/--label/--mount/--path/--cd/--set/--keep-stage`. Stage *production* is the caller's job; the harness never invokes a project build. |
+| Hand-rolled poll loops in batch/smoke/debug-app (wait for alive, markers, or deadline; evidence-complete early stop) | `dbh_wait_for_evidence` (rc 0 markers / 1 timeout / 2 ended) and `dbh_wait_timeout`. Callers keep their own status policy (debug-app's "evidence still exits 124" is a consumer choice). |
+| `debug-app.sh` copying `FREE9X.LOG`/`F9XOUT.TXT`/`F9XCRT.LOG` to the log dir before stage cleanup | `dbh_preserve_logs` (same defaults + trace), called before cleanup in `run-batch.sh`'s composed trap. Rule: **preserve first, delete after**. |
+| Wave capture in `build/captures/<pid>-<rand>`, FLAC after emulator death | Per-run-id capture dir (`build/captures/<run-id>`), same post-mortem FLAC step in `dbh_cleanup`. |
+| Soundfont detection for FluidSynth MIDI | `dbh_detect_soundfont` (same candidate list; `DBH_SOUNDFONT`/`F9X_SOUNDFONT`). |
+| Headless dummy SDL video (+audio) injection, Flatpak `--env` placement | `dbh_dosbox_command_init`, unchanged logic. |
+| `-set` defaults: memsize/cycles/core, quit-warning off, throttle off, sb16, MCP, cputype, MCB repair, kb integration | `dbh_launch`, same defaults, same env overrides (+ legacy names), plus `DBH_DOSBOX_EXTRA_SETS/ARGS`. |
+| `f9x_dosbox_is_patched` (nested-EXEC capability gate for Free9x's ADR 0014) | `dbh_dosbox_is_patched_for_nested_exec`: a generic capability probe; consumers decide what it gates. |
+| `docs/DOSBOX-HYGIENE.md` (cross-project rules) | `docs/HYGIENE.md`, distilled. Free9x's file stays canonical until Free9x adopts this project. |
+
+## Run-id scheme
+
+```
+<label>-<YYYYMMDD-HHMMSS>-<pid>-<random>
+run-batch-20261229-202656-98339-5085
+parallel-20261229-202701-102649-23874        (a parallel batch)
+hello-a/<that batch>/…                       (per-worker dirs under it)
+```
+
+- The date+pid prefix is Free9x's regression `run_id` form: sortable,
+  unique among live processes. The label says who minted it; the
+  random suffix covers PID reuse within the same second.
+- **Everything** a run creates is named by it: stage clone
+  (`stage/<run-id>`), logs (`logs/<run-id>/`), registry triplet
+  (`dosbox-runs/dosbox-<run-id>.{run,pid,status}`), captures
+  (`captures/<run-id>`), parallel work root
+  (`regression-work/<run-id>/<worker>/…`). Debugging a failure starts
+  from the run-id printed by every tool (`run_id=…` line) and finds
+  all of its artifacts by glob — no tribal path knowledge.
+- Guest-visible names are the one exception to embedding the run-id:
+  DOS 8.3 allows 8 chars, so trace/batch names use pid+random tokens
+  unique within the cloned stage.
+
+## Invariants (the load-bearing ones)
+
+1. **One mount, one live session.** The registry is the lock — no
+   lockfile. `dbh_launch` reaps orphans, then guards, then launches.
+2. **Never stage under a live mount.** Prepare happens once, before
+   workers launch, after a cross-project guard check; workers only
+   ever touch their own clones.
+3. **Preserve before delete.** Stage deletion (owned-stage cleanup,
+   per-worker clone cleanup) happens only after guest logs have been
+   copied to the run's log dir. Reaping never touches logs.
+4. **Session-scoped signals only.** `setsid` per launch; cleanup
+   enumerates the session's process groups from `/proc` and signals
+   only those, refusing its own session. No `pkill` by name, ever.
+5. **Owner identity = PID + starttime.** `/proc/<pid>/stat` field 20.
+   A recycled PID reads as dead, so neither the guard nor the reaper
+   can be fooled into blocking on — or killing — an unrelated process.
+6. **Headless unless asked.** Dummy video/audio, quit-warning off,
+   throttle off. Display policy for humans is in `HYGIENE.md`.
+7. **Logs on disk, keyed by run-id.** Default bases live in the
+   project `build/` tree (not tmpfs `/tmp`, which dies on reboot and
+   would RAM-fill with multi-GB emulator logs).
+
+## Failure modes worth knowing
+
+- **Killed harness script (SIGKILL)**: traps can't run; the session
+  and registry remain. Next launch reaps it (dead owner) and the
+  guard clears. `tools/cleanup-runs.sh` does this on demand.
+- **Killed harness script's PID recycled**: starttime mismatch reads
+  as dead owner → reaped normally. Safe direction.
+- **Guest hangs**: timeout path returns 124, cleanup kills only that
+  session; trace/log are already preserved. Evidence-complete stop
+  (`--stop-marker`) ends hung-but-done hosts early without burning
+  the full timeout.
+- **Two projects sharing a `DBH_PROJECT_ROOT`** share one registry —
+  that's intended (the guard is then cross-project). Point
+  `DBH_PROJECT_ROOT`/`DBH_RUN_DIR` per project to isolate.
+- **Reflink unsupported**: clone falls back to `cp -a`; slower, same
+  semantics.
+- **Flatpak vs tree binary**: the command builder handles both;
+  `DBH_DOSBOX` word-splitting means paths with spaces need a wrapper
+  script (same limitation as Free9x).

@@ -1,0 +1,122 @@
+# DOSBox-Harness
+
+Parallel-safe DOSBox-X staging and running for test suites, generalized
+from the Free9x project (where this machinery was proven across ~64
+per-fixture runners and a parallel regression batch).
+
+**One run-id keys everything.** Each run mints a single id
+(`<label>-<YYYYMMDD-HHMMSS>-<pid>-<random>`) and derives from it: the
+per-run stage clone, the preserved log directory, the emulator
+registry triplet (`.run`/`.pid`/`.status`), the wave-capture dir, the
+worker's `TMPDIR`, and the DOS 8.3 guest trace/batch names.
+
+## The rules it enforces
+
+1. **One mount, one live session.** Every launch registers itself in
+   `build/dosbox-runs/`. A new launch refuses to start while a
+   registered session's owner is alive — staging underneath a live
+   mount corrupts the guest's view of its files. The opt-out
+   (`DBH_ALLOW_CONCURRENT=1`) is for genuinely separate stage clones.
+2. **Prepare once, clone per worker.** Parallel batches build/stage a
+   shared template once, then give each worker a reflink clone
+   (`cp -a --reflink=always`, plain-copy fallback). Workers never
+   build or stage underneath each other.
+3. **Logs are preserved; stages are not.** Guest logs are copied out
+   of the stage into the run's log dir *before* the (possibly deleted)
+   stage goes away. Parallel batches keep every worker log under
+   `build/regression-work/<run-id>/<worker>/` forever; stage clones
+   are deleted unless `--keep-work`. Orphan reaping deletes only
+   registry/pid/status files — never logs.
+4. **Session-scoped cleanup.** Each emulator runs in its own `setsid`
+   session; cleanup signals only that session's process groups
+   (TERM, grace, KILL), installs EXIT/INT/TERM/HUP traps, and refuses
+   to signal its own session. Nothing is ever killed by process name.
+   Owners are identified by PID **plus** `/proc` starttime, so a
+   recycled PID can't cause a false kill.
+5. **Headless by default.** Dummy SDL video *and* audio drivers (no
+   display, no audio-device contention between parallel workers), no
+   quit-confirmation popup, no unfocused-window throttling. Set
+   `DBH_DOSBOX_HEADLESS=0` to watch.
+
+## Quick start
+
+```sh
+make test                                   # unit + parallel tests (no emulator needed)
+make smoke                                  # real DOSBox-X: single + parallel runs
+make demo                                   # two hello workers on cloned stages
+
+# One batch in an already-prepared stage:
+tools/run-batch.sh --stage /path/to/stage \
+    --command 'MYAPP.EXE > C:\OUT.TXT' \
+    --path 'C:\HX\BIN;C:\APP' \
+    --stop-marker 'ALL DONE' --timeout 60
+
+# A parallel batch: prepare once, clone per worker, cap concurrency.
+tools/run-parallel.sh --jobs 4 \
+    --prepare './tools/build.sh && ./tools/stage.sh' \
+    --stage-template build/bootroot \
+    --worker alpha=tests/run-alpha.sh \
+    --worker beta=tests/run-beta.sh
+# logs: build/regression-work/<run-id>/{prepare.log,<worker>/{test.log,logs/}}
+```
+
+Workers are ordinary scripts. Under `run-parallel.sh` they receive
+`DBH_STAGE_ROOT` (their private clone), `DBH_LOG_DIR`, `DBH_WORKER_LABEL`,
+`DBH_RUN_ID`, `DBH_ALLOW_CONCURRENT=1`, `DBH_SKIP_PREPARE=1` and a
+private `TMPDIR` — see `examples/worker-hello.sh` for the pattern.
+Without `--stage-template`, workers manage their own stages and the
+runner only schedules/logs them.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `lib/dosbox-harness.sh` | Core: run-ids, stage clone/ownership, session registry/guard/reaping, launch with sane `-set` defaults, evidence waits, log preservation. Source it from your own runners (`dbh_*`). |
+| `tools/run-batch.sh` | Generated-batch runner (successor to Free9x's `run-dosbox-batch.sh`). |
+| `tools/run-parallel.sh` | Prepare-once + clone-per-worker parallel batch (successor to the parallel half of Free9x's `run-regression.sh`). |
+| `tools/cleanup-runs.sh` | Reap orphaned sessions (dead owners only; logs preserved). |
+| `tools/list-runs.sh` | Show registered runs: alive/dead, sid, stage, log. |
+| `tools/stage-clone.sh` | CLI for the reflink-clone primitive. |
+| `examples/` | Runnable hello demo (template stage + worker + driver). |
+| `tests/` | `test-lib.sh` (unit), `test-parallel.sh` (fake workers), `smoke-dosbox.sh` (real DOSBox-X, skips without a binary). |
+| `docs/DESIGN.md` | Preserved mechanisms: Free9x → harness mapping, invariants, failure modes. |
+| `docs/MIGRATION.md` | Adopting this in Free9x (or other projects): env/function alias bridge, what stays project-specific, phased plan. |
+| `docs/HYGIENE.md` | Generalized DOSBox-X hygiene rules distilled from Free9x's. |
+
+## Configuration
+
+All knobs are env vars; `DBH_*` names win and legacy `F9X_*` names are
+honoured as fallbacks (so Free9x scripts keep working — see
+`docs/MIGRATION.md`). The most used:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DBH_DOSBOX` | `~/Projects/dosbox-x/src/dosbox-x` if present, else Flatpak | Binary (word-split, so `flatpak run …` works). |
+| `DBH_DOSBOX_HEADLESS` | `1` | `0` = real window/audio. |
+| `DBH_PROJECT_ROOT` | derived from lib location | Root that owns `build/` (stage/logs/registry bases). Set this when sourcing from another project. |
+| `DBH_RUN_DIR` | `<root>/build/dosbox-runs` | Session registry. |
+| `DBH_STAGE_BASE` / `DBH_LOG_BASE` / `DBH_CAPTURE_BASE` / `DBH_WORK_BASE` | `<root>/build/{stage,logs,captures,regression-work}` | Per-run-id stores. |
+| `DBH_ALLOW_CONCURRENT` | unset | `1` = opt out of the one-mount guard (separate clones only). |
+| `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
+| `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
+| `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |
+| `DBH_MCP_PORT` | unset | DOSBox-X MCP/debug server port. |
+| `DBH_DOSBOX_EXTRA_SETS` / `…_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch`. |
+
+## Name
+
+`DOSBox-Harness` (this directory) over the more literal
+`DOSBox-X-Harness`: the default `-set` keys and Flatpak id are
+DOSBox-X-specific, but the harness takes any binary via `DBH_DOSBOX`
+and the shorter name is the stable umbrella for sibling projects.
+Renaming now would be cheap if you prefer the literal name.
+
+## Provenance
+
+Generalized from Free9x's `tools/lib/dosbox-x.sh`,
+`tools/run-dosbox-batch.sh`, `tools/run-regression.sh`,
+`tools/cleanup-dosbox-runs.sh`, `tools/debug-app.sh` /
+`tools/run-dosbox-smoke.sh` (wait + preserve patterns) and the
+`RUN_KEY` block repeated in its test runners. Free9x remains
+recoverable history; nothing here depends on Free9x and Free9x does
+not depend on this yet — `docs/MIGRATION.md` describes adopting it.

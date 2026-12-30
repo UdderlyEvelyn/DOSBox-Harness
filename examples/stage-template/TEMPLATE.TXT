@@ -1,0 +1,3 @@
+DOSBox-Harness example template stage.
+run-parallel.sh clones this directory per worker; run-batch.sh mounts
+the clone as drive C and writes a generated batch file into it.

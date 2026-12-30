@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Parallel-runner tests with fake workers (no DOSBox-X required):
+# prepare-once, per-worker stage clones (isolation + template purity),
+# failure reporting, log preservation after stage deletion, duplicate
+# label rejection, jobs=1 sequencing, and keep-work semantics.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+export DBH_PROJECT_ROOT="$TMP/proj"
+mkdir -p "$TMP/proj" "$TMP/workers" "$TMP/template/sub"
+
+fail=0
+note() { echo "ok - $1"; }
+bad() { echo "FAIL - $1" >&2; fail=1; }
+
+echo template-data > "$TMP/template/sub/TEMPLATE.TXT"
+
+cat > "$TMP/workers/ok-worker.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+echo "worker $DBH_WORKER_LABEL stage=$DBH_STAGE_ROOT logdir=$DBH_LOG_DIR"
+[[ -f "$DBH_STAGE_ROOT/sub/TEMPLATE.TXT" ]] || { echo "missing template file" >&2; exit 1; }
+[[ -n "${DBH_ALLOW_CONCURRENT:-}" ]] || { echo "allow-concurrent not set in worker" >&2; exit 1; }
+echo "mutated-by-$DBH_WORKER_LABEL" > "$DBH_STAGE_ROOT/sub/TEMPLATE.TXT"
+echo "only-$DBH_WORKER_LABEL" > "$DBH_STAGE_ROOT/LOCAL.TXT"
+sleep 1   # overlap window: siblings must be running concurrently
+mkdir -p "$DBH_LOG_DIR"
+cp "$DBH_STAGE_ROOT/LOCAL.TXT" "$DBH_LOG_DIR/LOCAL.TXT"
+echo "ran-$DBH_WORKER_LABEL"
+exit 0
+EOF
+cat > "$TMP/workers/fail-worker.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "failing on purpose" >&2
+exit 3
+EOF
+cat > "$TMP/workers/prepare.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "prepare ran"
+echo prepared > "$DBH_PROJECT_ROOT/PREPARED.MARKER"
+EOF
+cp "$TMP/workers/ok-worker.sh" "$TMP/workers/ok2-worker.sh"
+chmod +x "$TMP/workers/"*.sh
+
+# --- jobs=2 with one failure -------------------------------------------------
+out="$("$ROOT/tools/run-parallel.sh" --jobs 2 --no-dump-logs \
+        --work-root "$TMP/work" --stage-template "$TMP/template" \
+        --prepare-script "$TMP/workers/prepare.sh" \
+        --worker alpha="$TMP/workers/ok-worker.sh" \
+        --worker beta="$TMP/workers/ok-worker.sh" \
+        --worker boom="$TMP/workers/fail-worker.sh" 2>&1)"
+rc=$?
+workdir="$(printf '%s\n' "$out" | sed -n 's/.*work=\([^ ]*\).*/\1/p' | head -1)"
+
+[[ "$rc" == 1 ]] && note "overall exit 1 when a worker fails" || bad "overall exit (got $rc)"
+case "$out" in *"PASS alpha"*"PASS beta"*"FAIL boom (rc=3"*) note "per-worker PASS/FAIL summary" ;; *) bad "per-worker summary"; printf '%s\n' "$out" >&2 ;; esac
+[[ -f "$TMP/proj/PREPARED.MARKER" ]] && note "prepare ran once, in caller project" || bad "prepare marker"
+[[ -f "$workdir/prepare.log" ]] && note "prepare.log preserved" || bad "prepare.log missing"
+for w in alpha beta boom; do
+    [[ -f "$workdir/$w/test.log" ]] && note "worker $w log preserved" || bad "worker $w log missing"
+done
+grep -q "failing on purpose" "$workdir/boom/test.log" 2>/dev/null \
+    && note "failing worker's stderr captured" || bad "boom stderr not in log"
+[[ "$(cat "$workdir/alpha/logs/LOCAL.TXT" 2>/dev/null)" == "only-alpha" ]] \
+    && note "worker alpha preserved its staged output" || bad "alpha preserved output"
+[[ "$(cat "$workdir/beta/logs/LOCAL.TXT" 2>/dev/null)" == "only-beta" ]] \
+    && note "worker beta preserved its staged output (clones isolated)" || bad "beta preserved output"
+[[ "$(cat "$TMP/template/sub/TEMPLATE.TXT")" == "template-data" ]] \
+    && note "template untouched by worker mutation" || bad "template was mutated!"
+[[ ! -e "$workdir/alpha/stage" && ! -e "$workdir/beta/stage" ]] \
+    && note "stage clones deleted after workers (logs kept)" || bad "clones not cleaned up"
+grep -q "ran-alpha" "$workdir/alpha/test.log" 2>/dev/null \
+    && note "alpha log content intact after stage deletion" || bad "alpha log damaged"
+
+# --- jobs=2 all pass, --keep-work -------------------------------------------
+out="$("$ROOT/tools/run-parallel.sh" --jobs 2 --no-dump-logs --keep-work \
+        --work-root "$TMP/work" --stage-template "$TMP/template" \
+        "$TMP/workers/ok-worker.sh" "$TMP/workers/ok2-worker.sh" 2>&1)"
+rc=$?
+workdir2="$(printf '%s\n' "$out" | sed -n 's/.*work=\([^ ]*\).*/\1/p' | head -1)"
+[[ "$rc" == 0 ]] && note "all-pass run exits 0 (bare script args)" || bad "all-pass exit (got $rc); $out"
+case "$out" in *"PASS ok-worker"*) case "$out" in *"PASS ok2-worker"*) note "labels derived from script basenames" ;; *) bad "derived labels: $out" ;; esac ;; *) bad "derived labels: $out" ;; esac
+[[ -d "$workdir2/ok-worker/stage" ]] && note "--keep-work keeps clones" || bad "--keep-work clone missing"
+
+# Duplicate labels (same script twice, labels derived from basename)
+# would collide on log/stage dirs, so they are rejected up front:
+out="$("$ROOT/tools/run-parallel.sh" --jobs 2 --work-root "$TMP/work" \
+        "$TMP/workers/ok-worker.sh" "$TMP/workers/ok-worker.sh" 2>&1)"
+rc=$?
+if [[ "$rc" == 2 ]] && case "$out" in *"duplicate worker label"*) true ;; *) false ;; esac; then
+    note "duplicate derived labels rejected"
+else
+    bad "duplicate labels not rejected (rc=$rc)"
+fi
+
+# --- jobs=1 sequential ---------------------------------------------------------
+out="$("$ROOT/tools/run-parallel.sh" --jobs 1 --no-dump-logs \
+        --work-root "$TMP/work" --stage-template "$TMP/template" \
+        --worker solo="$TMP/workers/ok-worker.sh" 2>&1)"
+rc=$?
+[[ "$rc" == 0 ]] && note "jobs=1 runs through the same machinery" || bad "jobs=1 exit (got $rc); $out"
+
+if (( fail )); then
+    echo "test-parallel: FAILURES" >&2
+    exit 1
+fi
+echo "test-parallel: all checks passed"

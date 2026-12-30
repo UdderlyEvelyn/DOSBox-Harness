@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Unit tests for lib/dosbox-harness.sh -- no DOSBox-X required.
+# Covers run-id minting/uniqueness, 8.3 guest names, /proc owner
+# identity (recycled-PID safety), the concurrency guard, orphan
+# reaping (registry goes, logs stay), stage clone isolation, stage
+# ownership/cleanup safety, log preservation, and command building.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+export DBH_PROJECT_ROOT="$TMP/proj"
+mkdir -p "$TMP/proj"
+# shellcheck source=lib/dosbox-harness.sh
+source "$ROOT/lib/dosbox-harness.sh"
+
+fail=0
+check() { # check DESCRIPTION COMMAND...
+    local desc="$1"; shift
+    if "$@" >/dev/null 2>&1; then
+        echo "ok - $desc"
+    else
+        echo "FAIL - $desc" >&2
+        fail=1
+    fi
+}
+check_not() {
+    local desc="$1"; shift
+    if "$@" >/dev/null 2>&1; then
+        echo "FAIL (unexpected pass) - $desc" >&2
+        fail=1
+    else
+        echo "ok - $desc"
+    fi
+}
+
+# --- run-id minting -------------------------------------------------------
+id1="$(dbh_new_run_id run-batch.sh)"
+check "run-id format label-date-pid-rand" \
+    bash -c '[[ "$1" =~ ^run-batch-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9]+$ ]]' _ "$id1"
+id2="$(dbh_new_run_id 'weird label x')"
+check "run-id label sanitized" \
+    bash -c '[[ "$1" =~ ^weird-label-x-[0-9]{8}- ]]' _ "$id2"
+seen=""
+dup=0
+for _ in $(seq 1 50); do
+    i="$(dbh_new_run_id u)"
+    case " $seen " in *" $i "*) dup=1 ;; esac
+    seen="$seen $i"
+done
+check "run-ids unique over 50 mints" test "$dup" = 0
+
+# --- run setup: derived paths + 8.3 guest names ---------------------------
+unset DBH_STAGE_ROOT F9X_STAGE_ROOT DBH_LOG_DIR F9X_LOG_DIR DBH_TRACE_NAME DBH_BATCH_NAME DBH_RUN_ID
+dbh_run_setup test-one
+check "stage dir keyed by run-id" \
+    bash -c '[[ "$1" == */build/stage/*test-one* ]]' _ "$DBH_STAGE_ROOT"
+check "owned stage flagged owned" test "$DBH_STAGE_OWNED" = 1
+check "log dir keyed by run-id and exists" test -d "$DBH_LOG_DIR"
+check "trace name is 8.3" \
+    bash -c '[[ "$1" =~ ^[A-Z0-9]{1,8}$ ]]' _ "$DBH_TRACE_NAME"
+check "batch name is 8.3" \
+    bash -c '[[ "$1" =~ ^[A-Z0-9]{1,8}\.BAT$ ]]' _ "$DBH_BATCH_NAME"
+check "F9X mirrors exported" \
+    bash -c '[[ "$F9X_STAGE_ROOT" == "$1" && "$F9X_LOG_DIR" == "$2" ]]' _ "$DBH_STAGE_ROOT" "$DBH_LOG_DIR"
+
+# Preset (caller) stage is never owned/deleted.
+mkdir -p "$TMP/shared-stage"
+DBH_STAGE_ROOT="$TMP/shared-stage" F9X_STAGE_ROOT="$TMP/shared-stage" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_run_setup preset; [[ \$DBH_STAGE_OWNED == 0 ]] && dbh_stage_cleanup; [[ -d '$TMP/shared-stage' ]]" \
+    && echo "ok - caller stage not owned, survives cleanup" \
+    || { echo "FAIL - caller stage ownership" >&2; fail=1; }
+
+# Owned stage deletion respects KEEP_STAGE.
+mkdir -p "$DBH_STAGE_ROOT"
+DBH_KEEP_STAGE=1 dbh_stage_cleanup
+check "KEEP_STAGE preserves owned stage" test -d "$DBH_STAGE_ROOT"
+unset DBH_KEEP_STAGE
+dbh_stage_cleanup
+check "owned stage deleted on cleanup" test ! -e "$DBH_STAGE_ROOT"
+
+# --- /proc stat field + owner identity ------------------------------------
+sst="$(dbh_stat_field $$ 4)"
+check "stat field 4 (session) numeric" test -n "$sst"
+start="$(dbh_stat_field $$ 20)"
+check "owner alive: self with real starttime" dbh_owner_alive "$$" "$start"
+check_not "owner dead: self with bogus starttime (recycled PID)" \
+    dbh_owner_alive "$$" "999999999999"
+check_not "owner dead: nonexistent pid" dbh_owner_alive "999999999" "12345"
+check_not "owner dead: empty pid" dbh_owner_alive "" ""
+
+# --- guard + reap against fake registries ---------------------------------
+mkdir -p "$DBH_RUN_DIR"
+reg="$DBH_RUN_DIR/dosbox-fake-123.run"
+{
+    echo "run_id=fake-123"
+    echo "stage=$TMP/proj/build/bootroot"
+    echo "owner_pid=$$"
+    echo "owner_start=$start"
+    echo "pid=424242"
+    echo "sid=424242"
+    echo "pidfile=$DBH_RUN_DIR/dosbox-fake-123.pid"
+    echo "statusfile=$DBH_RUN_DIR/dosbox-fake-123.status"
+    echo "log=$TMP/proj/build/logs/fake-123/dosbox-x.log"
+} > "$reg"
+echo x > "$DBH_RUN_DIR/dosbox-fake-123.pid"
+echo x > "$DBH_RUN_DIR/dosbox-fake-123.status"
+mkdir -p "$TMP/proj/build/logs/fake-123"
+echo "precious log" > "$TMP/proj/build/logs/fake-123/dosbox-x.log"
+
+check_not "guard refuses while owner alive" dbh_guard_concurrent
+check "guard opt-out allows concurrent" \
+    env DBH_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
+check "legacy F9X opt-out allows concurrent" \
+    env F9X_DOSBOX_ALLOW_CONCURRENT=1 bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_guard_concurrent"
+# Dead owner: guard passes, reap removes registry/pid/status, keeps log.
+sed -i 's/^owner_start=.*/owner_start=bogus/' "$reg"
+check "guard passes with dead owner" dbh_guard_concurrent
+dbh_reap_orphans
+check "reap removed registry" test ! -e "$reg"
+check "reap removed pidfile" test ! -e "$DBH_RUN_DIR/dosbox-fake-123.pid"
+check "reap preserved the log" \
+    bash -c '[[ "$(cat "$1")" == "precious log" ]]' _ "$TMP/proj/build/logs/fake-123/dosbox-x.log"
+
+# --- stage clone isolation --------------------------------------------------
+mkdir -p "$TMP/template/sub"
+echo template > "$TMP/template/sub/FILE.TXT"
+check "stage clone succeeds" dbh_stage_clone "$TMP/template" "$TMP/clone1"
+echo mutated > "$TMP/clone1/sub/FILE.TXT"
+echo extra > "$TMP/clone1/NEW.TXT"
+check "clone mutation does not touch template" \
+    bash -c '[[ "$(cat "$1/sub/FILE.TXT")" == template && ! -e "$1/NEW.TXT" ]]' _ "$TMP/template"
+check_not "clone of missing template fails" dbh_stage_clone "$TMP/nope" "$TMP/clone2"
+
+# --- log preservation out of a stage ---------------------------------------
+mkdir -p "$DBH_STAGE_ROOT"
+echo guest-log > "$DBH_STAGE_ROOT/FREE9X.LOG"
+echo trace-data > "$DBH_STAGE_ROOT/$DBH_TRACE_NAME"
+dbh_preserve_logs
+check "guest log preserved into log dir" \
+    bash -c '[[ "$(cat "$1/FREE9X.LOG")" == guest-log ]]' _ "$DBH_LOG_DIR"
+check "trace preserved into log dir" test -f "$DBH_LOG_DIR/$DBH_TRACE_NAME"
+dbh_preserve_logs "$DBH_STAGE_ROOT/MISSING.TXT"
+check "preserving a missing file is non-fatal" test -f "$DBH_LOG_DIR/FREE9X.LOG"
+
+# --- command building --------------------------------------------------------
+DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \
+    > "$TMP/cmd-flatpak.txt"
+check "flatpak headless env injected after app id" \
+    bash -c 'grep -qx -- "--env=SDL_VIDEODRIVER=dummy" "$1" && grep -qx -- "--env=SDL_AUDIODRIVER=dummy" "$1"' _ "$TMP/cmd-flatpak.txt"
+DBH_DOSBOX="/bin/true" DBH_DOSBOX_HEADLESS=0 \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == /bin/true ]]" \
+    && echo "ok - headless=0 leaves command bare" \
+    || { echo "FAIL - headless=0" >&2; fail=1; }
+DBH_DOSBOX="/bin/true" DBH_DOSBOX_HEADLESS=1 \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == env && \${DBH_DOSBOX_COMMAND[1]} == SDL_VIDEODRIVER=dummy && \${DBH_DOSBOX_COMMAND[2]} == SDL_AUDIODRIVER=dummy && \${DBH_DOSBOX_COMMAND[3]} == /bin/true ]]" \
+    && echo "ok - direct binary gets env prefix" \
+    || { echo "FAIL - direct binary env prefix" >&2; fail=1; }
+
+# Legacy names still work through the aliases.
+check "f9x alias: is_patched honours F9X_EXCLUSIVE_OK=1" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; F9X_EXCLUSIVE_OK=1 f9x_dosbox_is_patched"
+check "outcome labels" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; [[ \"\$(dbh_outcome_label 124)\" == *timeout* && \"\$(dbh_outcome_label 0)\" == 'clean exit' ]]"
+check "exit status defaults to 0 with no statusfile" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; [[ \"\$(dbh_exit_status)\" == 0 ]]"
+
+# kill_session refuses our own session.
+check_not "kill_session refuses own session" dbh_kill_session "$(dbh_stat_field $$ 4)"
+
+if (( fail )); then
+    echo "test-lib: FAILURES" >&2
+    exit 1
+fi
+echo "test-lib: all checks passed"
