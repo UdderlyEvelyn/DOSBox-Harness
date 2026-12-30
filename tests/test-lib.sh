@@ -240,6 +240,45 @@ fi
 check "harness loads the vendored Papers-Please by default" \
     bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$DBH_PP_LOADED" -eq 1 && "$DBH_PP_SOURCE" == */lib/vendor/papers-please.sh ]]' _ "$ROOT"
 
+# --- xvfb mode (folded in from CFlat) -------------------------------------------
+if command -v xvfb-run >/dev/null 2>&1; then
+    check "DBH_DOSBOX_XVFB=1 wraps command in xvfb-run without dummy drivers" \
+        env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX=/bin/true DBH_DOSBOX_XVFB=1 \
+        bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == xvfb-run && \${DBH_DOSBOX_COMMAND[1]} == -a && \${DBH_DOSBOX_COMMAND[2]} == /bin/true ]]"
+else
+    echo "ok - xvfb-run absent, xvfb mode test skipped"
+fi
+
+# --- consumer template (pinned-vendor fetch machinery) ---------------------------
+if [[ -d "$ROOT/.git" ]] && command -v git >/dev/null 2>&1; then
+    SIMC="$TMP/consumer-sim"
+    mkdir -p "$SIMC/tools" "$SIMC/deps"
+    cp "$ROOT/consumer/fetch-harness.sh" "$SIMC/tools/fetch-dosbox-harness.sh"
+    chmod +x "$SIMC/tools/fetch-dosbox-harness.sh"
+    sim_commit="$(git -C "$ROOT" rev-parse HEAD)"
+    # Tree hash of the COMMITTED tree (git archive), not the worktree:
+    # the fetch installs committed content by construction.
+    mkdir -p "$TMP/simsrc"
+    git -C "$ROOT" archive "$sim_commit" | tar -x -C "$TMP/simsrc"
+    sim_tree="$(cd "$TMP/simsrc" && find lib tools -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
+    cat > "$SIMC/deps/dosbox-harness.pin" <<EOF
+DBH_COMMIT=$sim_commit
+DBH_TREE_SHA256=$sim_tree
+DBH_TARBALL_SHA256=
+DBH_SOURCE_REPO=$ROOT
+DBH_URL=
+DBH_DEST=third_party/dosbox-harness
+EOF
+    check "consumer template fetches pinned harness into vendor dest" \
+        bash -c '"$1" >/dev/null 2>&1 && [[ -f "$2/third_party/dosbox-harness/lib/dosbox-harness.sh" ]] && [[ "$(cat "$2/third_party/dosbox-harness/.pin-commit")" == "$3" ]]' \
+        _ "$SIMC/tools/fetch-dosbox-harness.sh" "$SIMC" "$sim_commit"
+    check "consumer template --check-only passes" "$SIMC/tools/fetch-dosbox-harness.sh" --check-only
+    check "consumer template --check-head silent at HEAD" \
+        bash -c '"$1" --check-head >/dev/null 2>&1' _ "$SIMC/tools/fetch-dosbox-harness.sh"
+else
+    echo "ok - consumer template sim skipped (no .git in this checkout)"
+fi
+
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \

@@ -280,7 +280,7 @@ dbh_new_run_id() {
     label="$(basename "$label" .sh)"
     label="$(printf '%s' "$label" | tr -cs 'A-Za-z0-9._-' '-' | sed -e 's/^-*//' -e 's/-*$//' -e 's/--*/-/g')"
     [[ -n "$label" ]] || label="run"
-    printf '%s-%s-%s-%s\n' "$label" "$(date +%Y%m%d-%H%M%S)" "$$" "$RANDOM"
+    printf '%s-%s-%s-%s%s\n' "$label" "$(date +%Y%m%d-%H%M%S)" "$$" "$RANDOM" "$RANDOM"
 }
 
 # Set up (or reuse) the run-id and every path derived from it.
@@ -735,6 +735,19 @@ dbh_dosbox_command_init() {
     fi
     local headless=""
     headless="$(dbh_env DOSBOX_HEADLESS DOSBOX_HEADLESS 1)"
+    # Private Xvfb mode (folded in from CFlat's test-dosbox.sh): wrap
+    # the command in `xvfb-run -a` and skip dummy-driver injection
+    # (the virtual display is the point).  Never implies :0/:1.
+    local xvfb=""
+    xvfb="$(dbh_env DOSBOX_XVFB DOSBOX_XVFB "")"
+    if [[ "$xvfb" == "1" ]]; then
+        if command -v xvfb-run >/dev/null 2>&1; then
+            DBH_DOSBOX_COMMAND=(xvfb-run -a "${DBH_DOSBOX_COMMAND[@]}")
+            headless=0
+        else
+            echo "dbh: DBH_DOSBOX_XVFB=1 but xvfb-run not found; falling back to dummy video" >&2
+        fi
+    fi
     if [[ "$headless" != "0" ]]; then
         if [[ "${DBH_DOSBOX_COMMAND[0]}" == "flatpak" ]]; then
             DBH_DOSBOX_COMMAND=(

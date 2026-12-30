@@ -1,0 +1,11 @@
+# Pinned DOSBox-Harness dependency for a consumer project.
+# Copy to deps/dosbox-harness.pin in your repo, then run:
+#   tools/fetch-dosbox-harness.sh --update-pin
+# to fill COMMIT/tree/tarball hashes from your sibling checkout
+# (or a published commit).  See docs/UPDATING.md in DOSBox-Harness.
+DBH_COMMIT=0000000000000000000000000000000000000000
+DBH_TREE_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+DBH_TARBALL_SHA256=
+DBH_SOURCE_REPO=../DOSBox-Harness
+DBH_URL=https://github.com/UdderlyEvelyn/DOSBox-Harness/archive/%COMMIT%.tar.gz
+DBH_DEST=third_party/dosbox-harness

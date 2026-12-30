@@ -69,6 +69,12 @@ is gone.
 - Prefer a current binary over an old Flatpak tag (paging fixes);
   some guests additionally need patched-binary fixes — probe with
   `dbh_dosbox_is_patched_for_nested_exec` rather than assuming.
+- Flatpak sandboxing: the Flatpak build cannot see host `/tmp`
+  paths as its own — pinned stages and log targets must live under
+  the project tree or home (a stage under host `/tmp` mounts as an
+  empty sandbox directory and the guest silently finds nothing).
+  Use `DBH_DOSBOX_XVFB=1` for a private virtual display instead of
+  ever implying `:0`/`:1`.
 
 ## Checklist before launching
 

@@ -9,6 +9,7 @@ SHELL := /bin/bash
 SCRIPTS := lib/dosbox-harness.sh tools/run-batch.sh tools/run-parallel.sh \
            tools/cleanup-runs.sh tools/list-runs.sh tools/stage-clone.sh \
            tools/stamp-harness.sh tools/fetch-papers-please.sh \
+           consumer/fetch-harness.sh \
            lib/vendor/papers-please.sh \
            tests/test-lib.sh tests/test-parallel.sh tests/smoke-dosbox.sh \
            examples/worker-hello.sh examples/run-hello.sh

@@ -54,8 +54,10 @@ the consumer repo records the harness commit + tree hash, a fetch
 script installs that exact tree into e.g.
 `third_party/dosbox-harness/`, and the consumer defaults
 `DBH_HARNESS_ROOT` there. Updating = bump the pin, re-fetch, run
-the consumer's tests. CFlat is the worked example
-(`deps/dosbox-harness.pin` +
+the consumer's tests. A canonical consumer template ships in
+`consumer/` (`fetch-harness.sh` + `dosbox-harness.pin.example` —
+copy into your `tools/` + `deps/`, run `--update-pin` once); CFlat
+is the worked example (`deps/dosbox-harness.pin` +
 `tools/fetch-dosbox-harness.sh`: sources by `git archive` from the
 sibling repo, falling back to the published archive URL; verified
 by tree hash and tarball hash; `--update-pin [commit]` defaults to
