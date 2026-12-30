@@ -88,7 +88,14 @@ CFlat's `tools/test-dosbox.sh` on every invocation unless
 against the sibling repo's committed HEAD and, when HEAD is newer,
 prints a notice prompting the sync command while continuing with
 the pin — mutating the vendor tree mid-suite is never a per-case
-side effect.
+side effect. Projects that want agents' test runs to track stable
+HEAD automatically set **`DBH_HARNESS_ALWAYS_UPDATE=1`** in the
+environment: their per-attempt check then upgrades from prompt to
+a real sync (flock-serialized; a sync failure refuses the run
+rather than silently using the stale pin). The switch lives in
+the *consumer's* fetch wrapper (CFlat: `tools/fetch-dosbox-harness.sh
+--check-head` + `tools/test-dosbox.sh`) — the harness itself never
+mutates its own checkout at launch time.
 
 ## Maintainer release procedure (harness repo)
 

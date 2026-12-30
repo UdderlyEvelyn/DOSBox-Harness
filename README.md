@@ -120,6 +120,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_ALLOW_CONCURRENT` | unset | `1` = opt out of the per-stage guard (genuinely shared mounts only; distinct stage clones need no opt-out). |
 | `DBH_REQUIRE_HARNESS_STAMP` | unset | `1` = refuse launches when the harness fingerprint differs from `build/.harness-fingerprint` (stamp via `make stamp`); `warn` = warn only. Provenance recording is always on. |
 | `DBH_PAPERS_PLEASE_LIB` | sibling probe | Explicit path to Papers-Please's `lib/papers-please.sh`; unset probes `../Papers-Please` beside harness/project, then embedded fallback. |
+| `DBH_HARNESS_ALWAYS_UPDATE` | unset | Consumer convention (honoured by the consumer's fetch wrapper, e.g. CFlat's): `1` = per-attempt HEAD check performs a real sync to stable HEAD instead of only prompting; sync failure refuses the run. |
 | `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
 | `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |
