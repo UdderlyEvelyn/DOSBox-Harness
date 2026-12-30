@@ -49,6 +49,19 @@ fi
 export DBH_PROJECT_ROOT
 F9X_DOSBOX_ROOT="$DBH_PROJECT_ROOT"
 
+# This harness's own root (where lib/ + tools/ live), independent of
+# the consumer project root above.  Used for harness fingerprinting
+# (see dbh_harness_fingerprint): provenance for which harness code
+# ran a session, via Papers-Please when available.
+if [[ "$(basename "$_dbh_lib_parent")" == "tools" ]]; then
+    DBH_HARNESS_ROOT="$(cd "$_dbh_lib_dir/../.." && pwd)"
+else
+    DBH_HARNESS_ROOT="$(cd "$_dbh_lib_dir/.." && pwd)"
+fi
+DBH_HARNESS_FP=""
+DBH_PP_LOADED=0
+DBH_PP_SOURCE=""
+
 # Base directories (all overridable).  The run registry and the legacy
 # build/{stage,logs,captures,regression-work} layout are preserved so
 # existing tooling that globs them keeps working.
@@ -118,6 +131,137 @@ dbh_init() {
     DBH_CAPTURE_BASE="${DBH_CAPTURE_BASE:-$DBH_PROJECT_ROOT/build/captures}"
     DBH_WORK_BASE="${DBH_WORK_BASE:-$DBH_PROJECT_ROOT/build/regression-work}"
     F9X_DOSBOX_RUN_DIR="$DBH_RUN_DIR"
+}
+
+# --------------------------------------------------------------------------
+# Harness fingerprinting via Papers-Please (optional sibling dependency)
+# --------------------------------------------------------------------------
+# The harness records a content fingerprint of its own lib/+tools/
+# in every launch registry and run summary, so logs prove which
+# harness code ran a session.  Fingerprinting itself is delegated
+# to Papers-Please when its library can be found (in order):
+#   $DBH_PAPERS_PLEASE_LIB
+#   <harness-root>/../Papers-Please/lib/papers-please.sh
+#   <project-root>/../Papers-Please/lib/papers-please.sh
+# If none exists, a minimal embedded fallback implements the same
+# dir:/file:/glob: spec and the identical hashing algorithm, so
+# the harness stays standalone and hashes agree either way (the
+# test suite pins loaded-vs-fallback equivalence).  No installable
+# retooling of Papers-Please is required: bash libraries are
+# sourced, not linked, in this workspace.
+
+_dbh_try_load_papers_please() {
+    local candidates=()
+    [[ -n "${DBH_PAPERS_PLEASE_LIB:-}" ]] && candidates+=("$DBH_PAPERS_PLEASE_LIB")
+    candidates+=(
+        "$DBH_HARNESS_ROOT/../Papers-Please/lib/papers-please.sh"
+        "$DBH_PROJECT_ROOT/../Papers-Please/lib/papers-please.sh"
+    )
+    local cand
+    for cand in "${candidates[@]}"; do
+        if [[ -f "$cand" ]]; then
+            cand="$(cd "$(dirname "$cand")" && pwd)/$(basename "$cand")"
+            # shellcheck source=/dev/null
+            source "$cand" || continue
+            DBH_PP_LOADED=1
+            DBH_PP_SOURCE="$cand"
+            return 0
+        fi
+    done
+    if [[ -n "${DBH_PAPERS_PLEASE_LIB:-}" ]]; then
+        echo "dbh: DBH_PAPERS_PLEASE_LIB not found: $DBH_PAPERS_PLEASE_LIB (using embedded fingerprint fallback)" >&2
+    fi
+    return 1
+}
+_dbh_try_load_papers_please || true
+
+_dbh_hash_file_list() {
+    LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1
+}
+
+# Embedded fallback with the same spec/semantics as
+# pp_fingerprint (Papers-Please): dir:/file:/glob: items, missing
+# declared inputs are errors.
+_dbh_fallback_fingerprint() {
+    local root="$1"
+    shift
+    local item kind path p
+    for item in "$@"; do
+        kind="${item%%:*}"; path="${item#*:}"
+        case "$kind" in
+            dir)  p="$path"; [[ "$p" == /* ]] || p="$root/$p"
+                  [[ -d "$p" ]] || { echo "dbh: missing fingerprint input directory: $path" >&2; return 1; } ;;
+            file) p="$path"; [[ "$p" == /* ]] || p="$root/$p"
+                  [[ -f "$p" ]] || { echo "dbh: missing fingerprint input file: $path" >&2; return 1; } ;;
+            glob) (cd "$root" 2>/dev/null && compgen -G "$path" >/dev/null) \
+                      || { echo "dbh: fingerprint glob matched nothing: $path" >&2; return 1; } ;;
+            *) echo "dbh: unknown fingerprint item: $item" >&2; return 1 ;;
+        esac
+    done
+    (
+        set -o pipefail
+        cd "$root" || exit 1
+        {
+            for item in "$@"; do
+                kind="${item%%:*}"; path="${item#*:}"
+                case "$kind" in
+                    dir) find "$path" -type f -print0 ;;
+                    file) printf '%s\0' "$path" ;;
+                    glob) compgen -G "$path" | tr '\n' '\0' ;;
+                esac
+            done
+        } | _dbh_hash_file_list
+    )
+}
+
+# Fingerprint of this harness's own executable sources
+# (lib/ + tools/), cached per process in DBH_HARNESS_FP and
+# printed.  Returns 1 (no hash) when the expected layout is not
+# present (e.g. a lone vendored lib file): callers degrade to
+# recording an empty provenance field rather than failing a launch.
+dbh_harness_fingerprint() {
+    [[ -n "${DBH_HARNESS_FP:-}" ]] && { printf '%s\n' "$DBH_HARNESS_FP"; return 0; }
+    local fp=""
+    if [[ "$DBH_PP_LOADED" -eq 1 ]]; then
+        fp="$(pp_fingerprint "$DBH_HARNESS_ROOT" dir:lib dir:tools 2>/dev/null || true)"
+    else
+        fp="$(_dbh_fallback_fingerprint "$DBH_HARNESS_ROOT" dir:lib dir:tools 2>/dev/null || true)"
+    fi
+    [[ -n "$fp" ]] || return 1
+    DBH_HARNESS_FP="$fp"
+    printf '%s\n' "$fp"
+}
+
+# Stamp file for the harness gate (machine-local, gitignored).
+dbh_harness_stamp_path() {
+    printf '%s\n' "${DBH_HARNESS_STAMP:-$DBH_HARNESS_ROOT/build/.harness-fingerprint}"
+}
+
+# Record the current harness fingerprint as the stamp (atomic).
+# Delegates to Papers-Please pp_stamp_write when loaded.
+dbh_stamp_harness() {
+    local stamp="${1:-$(dbh_harness_stamp_path)}"
+    DBH_HARNESS_FP=""
+    local fp=""
+    fp="$(dbh_harness_fingerprint)" || return 1
+    if [[ "$DBH_PP_LOADED" -eq 1 ]]; then
+        pp_stamp_write "$stamp" "$DBH_HARNESS_ROOT" dir:lib dir:tools >/dev/null || return 1
+    else
+        mkdir -p "$(dirname "$stamp")"
+        printf '%s\n' "$fp" > "$stamp.tmp.$$" || return 1
+        mv -f "$stamp.tmp.$$" "$stamp"
+    fi
+    printf '%s\n' "$fp"
+}
+
+# True when the recorded stamp matches the current harness sources
+# (missing stamp or mismatch = false).
+dbh_check_harness_stamp() {
+    local stamp="${1:-$(dbh_harness_stamp_path)}"
+    local fp=""
+    fp="$(dbh_harness_fingerprint)" || return 1
+    [[ -f "$stamp" ]] || return 1
+    [[ "$(cat "$stamp" 2>/dev/null || true)" == "$fp" ]]
 }
 
 # --------------------------------------------------------------------------
@@ -354,6 +498,7 @@ dbh_owner_alive() {
 _dbh_read_registry() {
     local registry="$1"
     _reg_run_id=""; _reg_label=""; _reg_stage=""
+    _reg_harness_fp=""; _reg_papers_please=""
     _reg_owner_pid=""; _reg_owner_start=""; _reg_pid=""
     _reg_pgid=""; _reg_sid=""; _reg_pidfile=""
     _reg_statusfile=""; _reg_log=""
@@ -364,6 +509,8 @@ _dbh_read_registry() {
             run_id) _reg_run_id="$value" ;;
             label) _reg_label="$value" ;;
             stage) _reg_stage="$value" ;;
+            harness_fp) _reg_harness_fp="$value" ;;
+            papers_please) _reg_papers_please="$value" ;;
             owner_pid) _reg_owner_pid="$value" ;;
             owner_start) _reg_owner_start="$value" ;;
             pid) _reg_pid="$value" ;;
@@ -477,10 +624,11 @@ dbh_list_runs() {
         else
             state="dead (orphan; run cleanup-runs)"
         fi
-        printf '%s owner=%s sid=%s run_id=%s\n  stage=%s\n  log=%s\n' \
+        printf '%s owner=%s sid=%s run_id=%s\n  stage=%s\n  log=%s\n  harness_fp=%s papers_please=%s\n' \
             "$state" "${_reg_owner_pid:-?}" "${_reg_sid:-?}" \
             "${_reg_run_id:-$(basename "$registry" .run)}" \
-            "${_reg_stage:-(unknown)}" "${_reg_log:-(unknown)}"
+            "${_reg_stage:-(unknown)}" "${_reg_log:-(unknown)}" \
+            "${_reg_harness_fp:-(none)}" "${_reg_papers_please:-(unknown)}"
     done
 }
 
@@ -676,6 +824,21 @@ dbh_launch() {
     DBH_DOSBOX_LOG="$log"
     dbh_reap_orphans
     dbh_guard_concurrent "${DBH_STAGE_ROOT:-}" || return 1
+    # Harness provenance + optional Papers-Please stamp gate.
+    # Recording is always on (registry + summary); refusal only
+    # when DBH_REQUIRE_HARNESS_STAMP=1 (warn = warning only).
+    local require_stamp="${DBH_REQUIRE_HARNESS_STAMP:-}"
+    if [[ -n "$require_stamp" && "$require_stamp" != "0" ]]; then
+        if ! dbh_check_harness_stamp; then
+            if [[ "$require_stamp" == "warn" ]]; then
+                echo "dbh: warning: harness fingerprint stamp missing/stale ($(dbh_harness_stamp_path)); continuing (DBH_REQUIRE_HARNESS_STAMP=warn)" >&2
+            else
+                echo "dbh: refusing launch: harness fingerprint stamp missing/stale ($(dbh_harness_stamp_path)); stamp it with: $DBH_HARNESS_ROOT/tools/stamp-harness.sh" >&2
+                return 1
+            fi
+        fi
+    fi
+    dbh_harness_fingerprint >/dev/null || DBH_HARNESS_FP=""
 
     [[ -n "${DBH_RUN_ID:-}" ]] || DBH_RUN_ID="$(dbh_new_run_id dosbox)"
     DBH_RUN_KEY="$DBH_RUN_ID"
@@ -799,6 +962,12 @@ dbh_launch() {
         echo "run_id=$DBH_RUN_ID"
         echo "label=${DBH_RUN_LABEL:-$(dbh_env RUN_LABEL DOSBOX_LABEL "")}"
         echo "stage=${DBH_STAGE_ROOT:-}"
+        echo "harness_fp=${DBH_HARNESS_FP:-}"
+        if [[ "$DBH_PP_LOADED" -eq 1 ]]; then
+            echo "papers_please=loaded:$DBH_PP_SOURCE"
+        else
+            echo "papers_please=embedded-fallback"
+        fi
         echo "owner_pid=$$"
         echo "owner_start=$owner_start"
         echo "pid=$DBH_DOSBOX_PID"
@@ -926,6 +1095,12 @@ dbh_write_run_summary() {
     {
         echo "run_id=${DBH_RUN_ID:-}"
         echo "label=${DBH_RUN_LABEL:-}"
+        echo "harness_fp=${DBH_HARNESS_FP:-$(dbh_harness_fingerprint 2>/dev/null || true)}"
+        if [[ "$DBH_PP_LOADED" -eq 1 ]]; then
+            echo "papers_please=loaded:$DBH_PP_SOURCE"
+        else
+            echo "papers_please=embedded-fallback"
+        fi
         echo "stage=${DBH_STAGE_ROOT:-}"
         echo "log=${DBH_DOSBOX_LOG:-}"
         echo "log_dir=$DBH_LOG_DIR"

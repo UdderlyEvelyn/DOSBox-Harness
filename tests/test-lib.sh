@@ -174,6 +174,52 @@ check "summary status updated to clean exit" \
 check "no summary temp files left behind" \
     bash -c 'shopt -s nullglob; f=("$1"/summary.txt.tmp.*); ((${#f[@]}==0))' _ "$DBH_LOG_DIR"
 
+# --- harness fingerprinting via Papers-Please -----------------------------------
+check "harness fingerprint computes and is deterministic" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; a="$(dbh_harness_fingerprint)"; DBH_HARNESS_FP=""; b="$(dbh_harness_fingerprint)"; [[ -n "$a" && "$a" == "$b" ]]' _ "$ROOT"
+# Simulated harness tree (lib/+tools/ copies): embedded fallback and
+# Papers-Please-loaded paths must agree hash-for-hash.
+SIM="$TMP/harness-sim"
+mkdir -p "$SIM/lib" "$SIM/tools"
+cp "$ROOT/lib/dosbox-harness.sh" "$SIM/lib/"
+cp "$ROOT"/tools/*.sh "$SIM/tools/"
+fp_embedded="$(DBH_PROJECT_ROOT="$TMP/proj" bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$DBH_PP_LOADED" -eq 0 ]] && dbh_harness_fingerprint' _ "$SIM")"
+check "simulated harness uses embedded fallback (no sibling PP)" test -n "$fp_embedded"
+PP_LIB="$ROOT/../Papers-Please/lib/papers-please.sh"
+if [[ -f "$PP_LIB" ]]; then
+    fp_loaded="$(DBH_PROJECT_ROOT="$TMP/proj" DBH_PAPERS_PLEASE_LIB="$PP_LIB" bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$DBH_PP_LOADED" -eq 1 ]] && dbh_harness_fingerprint' _ "$SIM")"
+    check "Papers-Please-loaded fingerprint equals embedded fallback" \
+        test "$fp_loaded" = "$fp_embedded"
+else
+    echo "ok - sibling Papers-Please absent, loaded-equivalence skipped"
+fi
+echo "# touched" >> "$SIM/lib/dosbox-harness.sh"
+fp_after="$(DBH_PROJECT_ROOT="$TMP/proj" bash -c 'source "$1/lib/dosbox-harness.sh"; dbh_harness_fingerprint' _ "$SIM")"
+check "harness fingerprint changes when harness source changes" \
+    test "$fp_after" != "$fp_embedded"
+
+HSTAMP="$TMP/harness-stamp"
+check "stamp-harness writes stamp" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; dbh_stamp_harness "$2" >/dev/null' _ "$ROOT" "$HSTAMP"
+check "check-harness-stamp passes fresh" dbh_check_harness_stamp "$HSTAMP"
+echo "bogus" > "$HSTAMP"
+check_not "check-harness-stamp fails on mismatch" dbh_check_harness_stamp "$HSTAMP"
+rm -f "$HSTAMP"
+check_not "check-harness-stamp fails when stamp missing" dbh_check_harness_stamp "$HSTAMP"
+check_not "launch refused when DBH_REQUIRE_HARNESS_STAMP=1 and stamp stale" \
+    env DBH_REQUIRE_HARNESS_STAMP=1 DBH_HARNESS_STAMP="$HSTAMP" DBH_DOSBOX=/bin/true \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_launch '$TMP/warn.log' -noconfig"
+check "DBH_REQUIRE_HARNESS_STAMP=warn launches anyway" \
+    env DBH_REQUIRE_HARNESS_STAMP=warn DBH_HARNESS_STAMP="$HSTAMP" DBH_DOSBOX=/bin/true \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_launch '$TMP/warn.log' -noconfig && dbh_cleanup"
+
+printf 'harness_fp=abc123\npapers_please=loaded:/x/papers-please.sh\n' > "$TMP/regfp.run"
+_dbh_read_registry "$TMP/regfp.run"
+check "registry parser reads harness_fp/papers_please" \
+    bash -c '[[ "$1" == abc123 && "$2" == loaded:/x/papers-please.sh ]]' _ "$_reg_harness_fp" "$_reg_papers_please"
+check "summary records harness_fp + papers_please" \
+    bash -c 'grep -q "^harness_fp=" "$1/summary.txt" && grep -q "^papers_please=" "$1/summary.txt"' _ "$DBH_LOG_DIR"
+
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \

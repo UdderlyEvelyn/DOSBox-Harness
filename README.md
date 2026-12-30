@@ -40,7 +40,17 @@ worker's `TMPDIR`, and the DOS 8.3 guest trace/batch names.
    to signal its own session. Nothing is ever killed by process name.
    Owners are identified by PID **plus** `/proc` starttime, so a
    recycled PID can't cause a false kill.
-5. **Headless by default.** Dummy SDL video *and* audio drivers (no
+5. **Harness provenance (Papers-Please).** Every launch records a
+   content fingerprint of the harness's own `lib/`+`tools/` in its
+   registry entry and run summary, so logs prove which harness code
+   ran a session. Fingerprinting delegates to the sibling
+   **Papers-Please** library when found (`$DBH_PAPERS_PLEASE_LIB`, then
+   `../Papers-Please` beside this repo or the consumer project);
+   otherwise a byte-identical embedded fallback is used, so the
+   harness works standalone. Optionally, `make stamp` +
+   `DBH_REQUIRE_HARNESS_STAMP=1` make launches refuse to run when the
+   harness sources no longer match the stamp (`warn` = warning only).
+6. **Headless by default.** Dummy SDL video *and* audio drivers (no
    display, no audio-device contention between parallel workers), no
    quit-confirmation popup, no unfocused-window throttling. Set
    `DBH_DOSBOX_HEADLESS=0` to watch.
@@ -105,6 +115,8 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_RUN_DIR` | `<root>/build/dosbox-runs` | Session registry. |
 | `DBH_STAGE_BASE` / `DBH_LOG_BASE` / `DBH_CAPTURE_BASE` / `DBH_WORK_BASE` | `<root>/build/{stage,logs,captures,regression-work}` | Per-run-id stores. |
 | `DBH_ALLOW_CONCURRENT` | unset | `1` = opt out of the per-stage guard (genuinely shared mounts only; distinct stage clones need no opt-out). |
+| `DBH_REQUIRE_HARNESS_STAMP` | unset | `1` = refuse launches when the harness fingerprint differs from `build/.harness-fingerprint` (stamp via `make stamp`); `warn` = warn only. Provenance recording is always on. |
+| `DBH_PAPERS_PLEASE_LIB` | sibling probe | Explicit path to Papers-Please's `lib/papers-please.sh`; unset probes `../Papers-Please` beside harness/project, then embedded fallback. |
 | `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
 | `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |

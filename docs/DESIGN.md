@@ -16,7 +16,8 @@ mechanics, consumers own their guest trees.
 | `tools/lib/dosbox-x.sh`: `f9x_dosbox_launch/cleanup/install_traps/alive/exit_status`, stat-field/session-pgid helpers, `kill_session` | `lib/dosbox-harness.sh`: `dbh_launch/cleanup/install_traps/alive/exit_status`, `dbh_stat_field/session_pgids/kill_session` (+ `f9x_*` aliases) |
 | Registry `build/dosbox-runs/dosbox-<pid>-<rand>.{run,pid,status}` with `owner_pid/owner_start/pid/pgid/sid/pidfile/statusfile/log` | Same dir/format, one run-id suffix for the triplet (`dosbox-<run-id>.{run,pid,status}`), plus `run_id/label/stage` fields. Legacy readers ignore unknown keys; legacy files parse unchanged. Registry written via temp+rename so concurrent readers never see a partial file. |
 | `f9x_dosbox_guard_concurrent` + `F9X_DOSBOX_ALLOW_CONCURRENT` | `dbh_guard_concurrent [stage]` + `DBH_ALLOW_CONCURRENT` (both legacy names honoured), **per-stage** semantics folded in from CFlat's `test-dosbox.sh`: refuse only a live owner of the same stage; distinct clones run parallel without opt-out; unknown/legacy stages stay conservative. |
-| CFlat `test-dosbox.sh` per-run `summary.txt` (name/stage/memsize/timeout/exit_status/finished, written in its cleanup trap) | `dbh_write_run_summary TIMEOUT STATUS` → `<log-dir>/summary.txt` (registry-style fields plus outcome), written by `run-batch.sh` on completion and from its signal trap; atomic temp+rename like the registry. |
+| CFlat `test-dosbox.sh` per-run `summary.txt` (name/stage/memsize/timeout/exit_status/finished, written in its cleanup trap) | `dbh_write_run_summary TIMEOUT STATUS [k=v...]` → `<log-dir>/summary.txt` (registry-style fields plus outcome), written by `run-batch.sh` on completion and from its signal trap; atomic temp+rename like the registry. |
+| Papers-Please build-staleness guard (stamp-on-success / check-at-gate, sibling project) | Harness self-fingerprinting: `dbh_harness_fingerprint` over `dir:lib dir:tools` recorded as `harness_fp` (+ `papers_please=loaded:…\|embedded-fallback`) in registry and summary; `dbh_stamp_harness`/`dbh_check_harness_stamp` + `tools/stamp-harness.sh`; `DBH_REQUIRE_HARNESS_STAMP=1\|warn` gates launches. See "Dependency shape" below. |
 | `f9x_dosbox_reap_orphans` / `tools/cleanup-dosbox-runs.sh` | `dbh_reap_orphans` / `tools/cleanup-runs.sh` (+ `list-runs.sh`). |
 | `RUN_KEY="$(basename "$0" .sh)-$$"` block copied into ~64 runners: `build/stage/$RUN_KEY` (owned, deleted unless `F9X_KEEP_STAGE`), `build/logs/$RUN_KEY` (kept) | `dbh_run_setup <label>`: mints one run-id, derives stage/log dirs and exports both `DBH_*` and `F9X_*` mirrors. Ownership rule preserved (preset stage outside the stage base is caller-owned, never deleted) and hardened (cleanup refuses paths outside harness bases). |
 | Guest `T<$$>` trace / `B<$$.BAT>` names in smoke/batch runners | Minted by `dbh_run_setup` (`DBH_TRACE_NAME`/`DBH_BATCH_NAME`), always 8.3. Uniqueness is *within the mounted stage*, which the guard guarantees has one live session. |
@@ -30,6 +31,27 @@ mechanics, consumers own their guest trees.
 | `-set` defaults: memsize/cycles/core, quit-warning off, throttle off, sb16, MCP, cputype, MCB repair, kb integration | `dbh_launch`, same defaults, same env overrides (+ legacy names), plus `DBH_DOSBOX_EXTRA_SETS/ARGS`. |
 | `f9x_dosbox_is_patched` (nested-EXEC capability gate for Free9x's ADR 0014) | `dbh_dosbox_is_patched_for_nested_exec`: a generic capability probe; consumers decide what it gates. |
 | `docs/DOSBOX-HYGIENE.md` (cross-project rules) | `docs/HYGIENE.md`, distilled. Free9x's file stays canonical until Free9x adopts this project. |
+
+## Dependency shape: Papers-Please as library
+
+Options considered for letting the harness leverage Papers-Please:
+
+| Option | Shape | Verdict |
+|---|---|---|
+| A. Sibling source (chosen) | Source `../Papers-Please/lib/papers-please.sh` when present (`$DBH_PAPERS_PLEASE_LIB` override, then harness-sibling, then project-sibling probes) | Single source of truth, zero install, matches this workspace's sibling-checkout layout (cf. CFlat → DOSBox-Harness). Bash libraries are sourced, not linked — no retooling needed. |
+| B. Vendor a pinned copy | Commit `papers-please.sh` into `lib/vendor/` with an update script | Standalone, but drifts; the vendored copy + this harness could silently diverge in hash semantics. |
+| C. Installable tool | Retool Papers-Please as an installed binary/package the harness shells out to | Clean versioning, but real retooling + a distribution story for a shell library; disproportionate while consumers are sibling checkouts. Revisit if the harness ever ships standalone. |
+| D. Embed minimal subset | Duplicate just the fingerprint core (~40 lines) in `dbh` | Zero coupling, but duplicate algorithm to keep in sync. |
+
+**Implemented: A + D-lite.** A is primary; D is a fallback only —
+if no Papers-Please library is found, an embedded implementation of
+the identical `dir:`/`file:`/`glob:` spec and hashing produces
+identical fingerprints (pinned by a loaded-vs-fallback equivalence
+test on a simulated harness tree), so provenance recording and the
+stamp gate work in a standalone clone either way, and `papers_please=`
+in registry/summary says which path ran. The fallback is deliberately
+private (`_dbh_fallback_fingerprint`); the public mechanism remains
+Papers-Please's.
 
 ## Run-id scheme
 
@@ -60,7 +82,10 @@ hello-a/<that batch>/…                       (per-worker dirs under it)
    the lock — no lockfile. `dbh_launch` reaps orphans, then guards
    the requested stage (same-stage live owner refuses; distinct
    stages proceed; unknown/legacy stages refuse conservatively),
-   then launches.
+   then launches. It also records the harness fingerprint
+   (`harness_fp`, via Papers-Please or the embedded fallback) in
+   the registry/summary, and optionally refuses when
+   `DBH_REQUIRE_HARNESS_STAMP=1` and the stamp is missing/stale.
 2. **Never stage under a live mount.** Prepare happens once, before
    workers launch, after a cross-project guard check; workers only
    ever touch their own clones.

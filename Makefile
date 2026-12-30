@@ -8,10 +8,11 @@
 SHELL := /bin/bash
 SCRIPTS := lib/dosbox-harness.sh tools/run-batch.sh tools/run-parallel.sh \
            tools/cleanup-runs.sh tools/list-runs.sh tools/stage-clone.sh \
+           tools/stamp-harness.sh \
            tests/test-lib.sh tests/test-parallel.sh tests/smoke-dosbox.sh \
            examples/worker-hello.sh examples/run-hello.sh
 
-.PHONY: test smoke demo check syntax clean-runs
+.PHONY: test smoke demo check syntax clean-runs stamp
 
 test:
 	./tests/test-lib.sh
@@ -31,3 +32,8 @@ check: syntax test
 
 clean-runs:
 	./tools/cleanup-runs.sh
+
+# Record the harness fingerprint stamp (enables
+# DBH_REQUIRE_HARNESS_STAMP=1 launches to verify harness sources).
+stamp:
+	./tools/stamp-harness.sh

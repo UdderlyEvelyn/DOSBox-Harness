@@ -16,6 +16,12 @@ Read `README.md` (rules + quick start) and `docs/DESIGN.md`
 - **Preserve before delete.** Copy guest logs out of a stage into the
   run-id log dir before deleting the stage. Reaping removes
   registry/pid/status only — never logs.
+- **Record harness provenance.** Every launch fingerprints the
+  harness's own `lib/`+`tools/` (Papers-Please when available,
+  embedded identical fallback otherwise) into the registry and
+  summary. Don't add launch-time failure modes beyond the optional
+  `DBH_REQUIRE_HARNESS_STAMP` gate, and keep loaded-vs-fallback
+  hashes equivalent (test-pinned).
 - **Session-scoped cleanup only.** Signal process groups inside the
   run's own `setsid` session; never kill by process name. Owner
   identity is PID + `/proc` starttime.
