@@ -273,6 +273,11 @@ EOF
         bash -c '"$1" >/dev/null 2>&1 && [[ -f "$2/third_party/dosbox-harness/lib/dosbox-harness.sh" ]] && [[ "$(cat "$2/third_party/dosbox-harness/.pin-commit")" == "$3" ]]' \
         _ "$SIMC/tools/fetch-dosbox-harness.sh" "$SIMC" "$sim_commit"
     check "consumer template --check-only passes" "$SIMC/tools/fetch-dosbox-harness.sh" --check-only
+    check "consumer template fetch gitignores the vendor tree (once)" \
+        bash -c 'grep -qxF "/third_party/dosbox-harness/" "$1/.gitignore" && [[ "$(grep -cxF "/third_party/dosbox-harness/" "$1/.gitignore")" == 1 ]]' _ "$SIMC"
+    "$SIMC/tools/fetch-dosbox-harness.sh" >/dev/null 2>&1
+    check "consumer template gitignore entry stays single after refetch" \
+        bash -c '[[ "$(grep -cxF "/third_party/dosbox-harness/" "$1/.gitignore")" == 1 ]]' _ "$SIMC"
     check "consumer template --check-head silent at HEAD" \
         bash -c '"$1" --check-head >/dev/null 2>&1' _ "$SIMC/tools/fetch-dosbox-harness.sh"
 else

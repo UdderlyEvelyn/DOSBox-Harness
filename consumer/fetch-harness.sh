@@ -270,6 +270,20 @@ mv -f "$STAGE" "$DEST" || {
 rm -rf -- "$OLD"
 trap - EXIT
 
+# Keep the installed tree out of the consumer's git: the pin
+# manifest + this script are the committed record; the tree is
+# fetch output.  Idempotent .gitignore maintenance on install.
+case "$DEST" in
+    "$ROOT"/*)
+        gi_pattern="/${DEST#$ROOT/}"
+        gi_pattern="${gi_pattern%/}/"
+        if ! grep -qxF -- "$gi_pattern" "$ROOT/.gitignore" 2>/dev/null; then
+            printf '%s\n' "$gi_pattern" >> "$ROOT/.gitignore"
+            echo "fetch-harness: added $gi_pattern to .gitignore (vendored tree is fetch output, not committed)"
+        fi
+        ;;
+esac
+
 if [[ "$UPDATE_PIN" -eq 1 ]]; then
     {
         echo "# Pinned DOSBox-Harness dependency (fetch-deps style; see"
