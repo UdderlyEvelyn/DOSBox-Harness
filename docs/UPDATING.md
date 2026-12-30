@@ -81,7 +81,14 @@ its own `make check`, under a flock. Already-at-HEAD and
 no-sibling-repo are no-ops (the pin stands); a non-descendant HEAD
 (history rewrite) refuses and needs a deliberate `--update-pin`.
 This is safe only under the maintainer contract below: harness
-HEAD is always green.
+HEAD is always green. Between gate-entry syncs, a consumer's
+per-attempt check (`fetch-dosbox-harness.sh --check-head`, run by
+CFlat's `tools/test-dosbox.sh` on every invocation unless
+`DBH_HARNESS_ROOT` overrides to a live checkout) compares the pin
+against the sibling repo's committed HEAD and, when HEAD is newer,
+prints a notice prompting the sync command while continuing with
+the pin — mutating the vendor tree mid-suite is never a per-case
+side effect.
 
 ## Maintainer release procedure (harness repo)
 
