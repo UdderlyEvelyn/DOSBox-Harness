@@ -673,9 +673,9 @@ dbh_launch() {
 
     dbh_dosbox_command_init || return 1
     mkdir -p "$(dirname "$log")" "$DBH_RUN_DIR"
+    DBH_DOSBOX_LOG="$log"
     dbh_reap_orphans
     dbh_guard_concurrent "${DBH_STAGE_ROOT:-}" || return 1
-    DBH_DOSBOX_LOG="$log"
 
     [[ -n "${DBH_RUN_ID:-}" ]] || DBH_RUN_ID="$(dbh_new_run_id dosbox)"
     DBH_RUN_KEY="$DBH_RUN_ID"
@@ -844,7 +844,9 @@ dbh_wait_for_evidence() {
     local trace="$1"
     local timeout="$2"
     shift 2
-    local deadline=$((SECONDS + timeout))
+    # timeout=0 means no deadline (may wait until the session ends).
+    local deadline=0
+    (( timeout > 0 )) && deadline=$((SECONDS + timeout))
     local marker all_ready
     while dbh_alive; do
         all_ready=1
@@ -857,7 +859,7 @@ dbh_wait_for_evidence() {
         if (( all_ready )); then
             return 0
         fi
-        if (( SECONDS >= deadline )); then
+        if (( deadline > 0 && SECONDS >= deadline )); then
             return 1
         fi
         sleep 0.25
@@ -873,9 +875,12 @@ dbh_wait_for_evidence() {
 # rc 1 = still alive at the deadline.
 dbh_wait_timeout() {
     local timeout="$1"
-    local deadline=$((SECONDS + timeout))
+    # timeout=0 means no deadline: wait until the session ends
+    # (matches GNU timeout(1) convention; CFlat's profiler uses it).
+    local deadline=0
+    (( timeout > 0 )) && deadline=$((SECONDS + timeout))
     while dbh_alive; do
-        (( SECONDS >= deadline )) && return 1
+        (( deadline > 0 && SECONDS >= deadline )) && return 1
         sleep 0.25
     done
     return 0
@@ -899,10 +904,13 @@ dbh_outcome_label() {
 # BEFORE dbh_cleanup clears the launch globals.  A non-numeric
 # status (e.g. "interrupted" from a signal trap) is recorded with
 # outcome=interrupted.
-# Usage: dbh_write_run_summary TIMEOUT_SECS STATUS
+# Usage: dbh_write_run_summary TIMEOUT_SECS STATUS [key=value...]
+# Extra key=value arguments are appended verbatim (e.g. caller-
+# specific name=/args=/memsize= fields, as in CFlat's summary).
 dbh_write_run_summary() {
     local timeout="${1:-}"
     local status="${2:-}"
+    shift 2 2>/dev/null || true
     [[ -n "${DBH_LOG_DIR:-}" ]] || return 1
     mkdir -p "$DBH_LOG_DIR"
     local outcome="interrupted"
@@ -931,6 +939,10 @@ dbh_write_run_summary() {
         echo "pid=${DBH_DOSBOX_PID:-}"
         echo "owner_pid=$$"
         echo "owner_start=$owner_start"
+        local extra
+        for extra in "$@"; do
+            echo "$extra"
+        done
     } > "$DBH_LOG_DIR/summary.txt.tmp.$$" || return 1
     mv -f "$DBH_LOG_DIR/summary.txt.tmp.$$" "$DBH_LOG_DIR/summary.txt"
 }

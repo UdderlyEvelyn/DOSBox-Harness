@@ -166,7 +166,9 @@ check "summary writes" dbh_write_run_summary 30 124
 check "summary has run_id/stage/status/outcome" \
     bash -c 'grep -qx "run_id=$1" "$2/summary.txt" && grep -qx "stage=$3" "$2/summary.txt" && grep -qx "exit_status=124" "$2/summary.txt" && grep -q "outcome=hung" "$2/summary.txt" && grep -qx "timeout=30" "$2/summary.txt" && grep -q "^finished=" "$2/summary.txt" && grep -qx "sid=424242" "$2/summary.txt"' \
     _ "$DBH_RUN_ID" "$DBH_LOG_DIR" "$DBH_STAGE_ROOT"
-( dbh_write_run_summary 30 0 )
+( dbh_write_run_summary 30 0 name=demo args="--fast" memsize=64 )
+check "summary carries caller extra fields" \
+    bash -c 'grep -qx "name=demo" "$1/summary.txt" && grep -qx "memsize=64" "$1/summary.txt" && grep -qx "exit_status=0" "$1/summary.txt"' _ "$DBH_LOG_DIR"
 check "summary status updated to clean exit" \
     grep -qx "exit_status=0" "$DBH_LOG_DIR/summary.txt"
 check "no summary temp files left behind" \
