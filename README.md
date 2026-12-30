@@ -100,6 +100,7 @@ runner only schedules/logs them.
 | `tests/` | `test-lib.sh` (unit), `test-parallel.sh` (fake workers), `smoke-dosbox.sh` (real DOSBox-X, skips without a binary). |
 | `docs/DESIGN.md` | Preserved mechanisms: Free9x → harness mapping, invariants, failure modes. |
 | `docs/MIGRATION.md` | Adopting this in Free9x (or other projects): env/function alias bridge, what stays project-specific, phased plan. |
+| `docs/UPDATING.md` | How consuming projects update the harness: sibling-checkout pull (default) or pinned fetch, stamp-gate restamp, rollback, release procedure. |
 | `docs/HYGIENE.md` | Generalized DOSBox-X hygiene rules distilled from Free9x's. |
 
 ## Configuration

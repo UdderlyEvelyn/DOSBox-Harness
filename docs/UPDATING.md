@@ -1,0 +1,83 @@
+# Updating DOSBox-Harness in a consuming project
+
+Consumers reach the harness in one of two ways. The update
+procedure differs only in where the code sits; the harness's own
+interfaces (lib/tools paths, `DBH_*` env names, legacy `F9X_*`
+aliases, registry format) are stable across updates — registry
+changes are additive (new keys are ignored by older readers).
+
+## Mode 1: sibling checkout (default in this workspace)
+
+The consumer (e.g. CFlat's `tools/test-dosbox.sh`) sources the
+harness from a sibling checkout:
+
+```sh
+HARNESS_ROOT="${DBH_HARNESS_ROOT:-$ROOT/../DOSBox-Harness}"
+source "$HARNESS_ROOT/lib/dosbox-harness.sh"
+```
+
+**To update:** pull in the harness checkout —
+`git -C ../DOSBox-Harness pull` (or checkout a release tag/commit
+to pin). No consumer-side change is needed or performed: there is
+no vendored copy to refresh.
+
+Consequences to know:
+
+- **Uncommitted harness WIP is live immediately** in every sibling
+  consumer. That's convenient in one workspace and surprising in
+  another: what changed is visible after the fact via `harness_fp`
+  in every registry entry and run summary, but nothing stops a
+  half-finished harness edit from affecting a consumer run. Pin by
+  checking out a tag/commit in the sibling repo when a consumer
+  needs reproducibility (e.g. CI).
+- **Papers-Please comes along automatically.** The vendored pin
+  (`lib/vendor/papers-please.sh` +
+  `deps/papers-please.pin`) updates when the harness repo updates
+  it; consumers never fetch Papers-Please themselves. A consumer
+  that wants a different Papers-Please than the harness pin sets
+  `DBH_PAPERS_PLEASE_LIB` (or its harness checkout is simply at a
+  commit pinning the desired version).
+- **Stamp gate:** consumers running with
+  `DBH_REQUIRE_HARNESS_STAMP=1` will refuse launches after pulling
+  harness changes until the stamp is refreshed in the harness
+  checkout (`make stamp` — the stamp is machine-local build state,
+  not committed). `warn` mode just warns. Default
+  provenance-only consumers just record the new fingerprint.
+- **Rollback:** check out the previous harness commit/tag.
+  Consumer code is untouched either way.
+
+## Mode 2: pinned fetch (recommended for consumers)
+
+A consumer vendors the harness at a **pinned commit**, fetch-deps
+style (the same pattern as `deps/papers-please.pin`): a manifest in
+the consumer repo records the harness commit + tree hash, a fetch
+script installs that exact tree into e.g.
+`third_party/dosbox-harness/`, and the consumer defaults
+`DBH_HARNESS_ROOT` there. Updating = bump the pin, re-fetch, run
+the consumer's tests. CFlat is the worked example
+(`deps/dosbox-harness.pin` +
+`tools/fetch-dosbox-harness.sh`: sources by `git archive` from the
+sibling repo, falling back to the published archive URL; verified
+by tree hash and tarball hash; `--update-pin [commit]` defaults to
+HEAD at bump time).
+
+Why a pin rather than tracking HEAD: HEAD is a moving target — a
+consumer's test results would change when the harness moves, with
+nothing in the consumer repo recording which version was actually
+validated (this bit exactly once already: the per-stage guard was
+folded back from CFlat into the harness mid-flight, changing
+CFlat's runner underneath it via the sibling checkout). The pin
+makes the consumer's own history the record of truth;
+`DBH_HARNESS_ROOT` pointing at a live sibling remains available as
+an explicit development override, never the default.
+
+## Maintainer release procedure (harness repo)
+
+1. If Papers-Please changed: `./tools/fetch-papers-please.sh
+   --update-pin`, verify `make fetch-papers-please`.
+2. `make check` and `make smoke`.
+3. `make stamp` (local gate state; not committed).
+4. Commit (pin manifest + vendored file travel together), tag
+   the release (e.g. `v0.2.0`), push.
+5. Consumers update per Mode 1 (pull or checkout the tag) or
+   Mode 2 (bump pin + refetch).
