@@ -91,7 +91,8 @@ honoured as fallbacks (so Free9x scripts keep working — see
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DBH_DOSBOX` | `~/Projects/dosbox-x/src/dosbox-x` if present, else Flatpak | Binary (word-split, so `flatpak run …` works). |
+| `DBH_DOSBOX` | tree-build probe if present, else Flatpak | Binary (word-split, so `flatpak run …` works). |
+| `DBH_DOSBOX_TREE_BUILD` | `~/Projects/dosbox-x/src/dosbox-x` | Default tree-build probe path (only used when `DBH_DOSBOX` is unset); point it at your own build or set `DBH_DOSBOX` directly. |
 | `DBH_DOSBOX_HEADLESS` | `1` | `0` = real window/audio. |
 | `DBH_PROJECT_ROOT` | derived from lib location | Root that owns `build/` (stage/logs/registry bases). Set this when sourcing from another project. |
 | `DBH_RUN_DIR` | `<root>/build/dosbox-runs` | Session registry. |

@@ -158,6 +158,13 @@ DBH_DOSBOX="/bin/true" DBH_DOSBOX_HEADLESS=1 \
     && echo "ok - direct binary gets env prefix" \
     || { echo "FAIL - direct binary env prefix" >&2; fail=1; }
 
+check "tree-build probe honours DBH_DOSBOX_TREE_BUILD override" \
+    env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/bin/true \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[3]} == /bin/true ]]"
+check "missing tree-build probe falls back to Flatpak" \
+    env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/nonexistent/dosbox-x \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == flatpak && \${DBH_DOSBOX_COMMAND[4]} == com.dosbox_x.DOSBox-X ]]"
+
 # Legacy names still work through the aliases.
 check "f9x alias: is_patched honours F9X_EXCLUSIVE_OK=1" \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; F9X_EXCLUSIVE_OK=1 f9x_dosbox_is_patched"

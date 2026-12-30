@@ -13,10 +13,12 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # Locate a DOSBox-X binary: explicit DBH_DOSBOX/F9X_DOSBOX, then the
-# usual tree build, then Flatpak.
+# tree-build probe (DBH_DOSBOX_TREE_BUILD, default
+# ~/Projects/dosbox-x/src/dosbox-x), then Flatpak.
 BIN="${DBH_DOSBOX:-${F9X_DOSBOX:-}}"
-if [[ -z "$BIN" && -x "$HOME/Projects/dosbox-x/src/dosbox-x" ]]; then
-    BIN="$HOME/Projects/dosbox-x/src/dosbox-x"
+TREE_CAND="${DBH_DOSBOX_TREE_BUILD:-$HOME/Projects/dosbox-x/src/dosbox-x}"
+if [[ -z "$BIN" && -x "$TREE_CAND" ]]; then
+    BIN="$TREE_CAND"
 fi
 if [[ -z "$BIN" ]] && command -v flatpak >/dev/null 2>&1 \
    && flatpak list --app --columns=application 2>/dev/null | grep -qx "com.dosbox_x.DOSBox-X"; then

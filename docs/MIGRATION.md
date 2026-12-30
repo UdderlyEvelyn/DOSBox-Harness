@@ -28,7 +28,7 @@ consumers source — e.g. `tools/lib/dosbox-x.sh` could become:
 
 ```sh
 # Compatibility shim: implementation lives in DOSBox-Harness.
-source /home/udders/Projects/DOSBox-Harness/lib/dosbox-harness.sh
+source /path/to/DOSBox-Harness/lib/dosbox-harness.sh
 : "${F9X_DOSBOX_RUN_DIR:=$DBH_RUN_DIR}"   # already mirrored; belt & braces
 ```
 

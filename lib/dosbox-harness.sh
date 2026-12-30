@@ -482,6 +482,19 @@ dbh_detect_soundfont() {
     return 1
 }
 
+# Default tree-build probe: $DBH_DOSBOX_TREE_BUILD (legacy
+# F9X_DOSBOX_TREE_BUILD) if set, else the historical default guess
+# ~/Projects/dosbox-x/src/dosbox-x.  Prints the path only if it is
+# executable; callers override the guess with DBH_DOSBOX_TREE_BUILD
+# or DBH_DOSBOX itself -- no machine layout is assumed beyond this
+# one overridable default.
+dbh_probe_tree_binary() {
+    local cand=""
+    cand="$(dbh_env DOSBOX_TREE_BUILD DOSBOX_TREE_BUILD "")"
+    [[ -n "$cand" ]] || cand="$HOME/Projects/dosbox-x/src/dosbox-x"
+    [[ -x "$cand" ]] && printf '%s\n' "$cand"
+}
+
 # Capability probe (consumer decides what it gates): true when the
 # selected DOSBox-X binary predates/contains the nested protected-mode
 # EXEC fixes, detected by tree-build path.  Explicit override:
@@ -499,8 +512,8 @@ dbh_dosbox_is_patched_for_nested_exec() {
     fi
     local raw=""
     raw="$(dbh_env DOSBOX DOSBOX "")"
-    if [[ -z "$raw" && -x "$HOME/Projects/dosbox-x/src/dosbox-x" ]]; then
-        raw="$HOME/Projects/dosbox-x/src/dosbox-x"
+    if [[ -z "$raw" ]]; then
+        raw="$(dbh_probe_tree_binary || true)"
     fi
     case "$raw" in
         *dosbox-x/src/dosbox-x*|*/dosbox-x/dosbox-x)
@@ -511,8 +524,8 @@ dbh_dosbox_is_patched_for_nested_exec() {
 }
 
 # Build DBH_DOSBOX_COMMAND from DBH_DOSBOX/F9X_DOSBOX.
-# Default binary: a local tree build at ~/Projects/dosbox-x/src/dosbox-x
-# when present (Free9x's patched fork lives there), else the Flatpak.
+# Default binary: the tree-build probe (DBH_DOSBOX_TREE_BUILD, default
+# ~/Projects/dosbox-x/src/dosbox-x) when present, else the Flatpak.
 # Headless by default (DBH_DOSBOX_HEADLESS=0 to watch): dummy SDL video
 # AND audio drivers -- no display, no host audio-device contention
 # across parallel workers.  For Flatpak the --env flags are inserted
@@ -520,8 +533,8 @@ dbh_dosbox_is_patched_for_nested_exec() {
 dbh_dosbox_command_init() {
     local raw=""
     raw="$(dbh_env DOSBOX DOSBOX "")"
-    if [[ -z "$raw" && -x "$HOME/Projects/dosbox-x/src/dosbox-x" ]]; then
-        raw="$HOME/Projects/dosbox-x/src/dosbox-x"
+    if [[ -z "$raw" ]]; then
+        raw="$(dbh_probe_tree_binary || true)"
     fi
     raw="${raw:-flatpak run com.dosbox_x.DOSBox-X}"
     # shellcheck disable=SC2206
