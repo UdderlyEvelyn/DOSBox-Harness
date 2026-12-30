@@ -102,6 +102,17 @@ out="$("$ROOT/tools/run-parallel.sh" --jobs 1 --no-dump-logs \
 rc=$?
 [[ "$rc" == 0 ]] && note "jobs=1 runs through the same machinery" || bad "jobs=1 exit (got $rc); $out"
 
+# --- --jobs auto -------------------------------------------------------------------
+out="$(DBH_JOBS_MAX=2 "$ROOT/tools/run-parallel.sh" --jobs auto --no-dump-logs \
+        --work-root "$TMP/work" --stage-template "$TMP/template" \
+        --worker solo="$TMP/workers/ok-worker.sh" 2>&1)"
+rc=$?
+if [[ "$rc" == 0 ]] && case "$out" in *"jobs=auto -> "*"(cpus="*) true ;; *) false ;; esac; then
+    note "--jobs auto resolves from host resources (capped by DBH_JOBS_MAX)"
+else
+    bad "--jobs auto (rc=$rc): $out"
+fi
+
 if (( fail )); then
     echo "test-parallel: FAILURES" >&2
     exit 1

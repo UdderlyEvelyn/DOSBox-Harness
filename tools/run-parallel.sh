@@ -11,7 +11,9 @@
 # Nothing is built or staged underneath a live mount: workers never
 # touch the shared template, and the concurrency opt-out
 # (DBH_ALLOW_CONCURRENT=1) is set only inside workers on their private
-# clones.  With jobs=1 the same machinery runs sequentially (unlike
+# clones.  --jobs auto sizes concurrency from host CPUs/load/memory
+# (dbh_auto_jobs in the lib; DOSBox-X is CPU-bound at cycles=max).
+# With jobs=1 the same machinery runs sequentially (unlike
 # Free9x's historical jobs=1 path, which shared one bootroot -- a
 # consumer that needs that keeps its own sequential runner).
 #
@@ -41,7 +43,10 @@ usage() {
 Usage: tools/run-parallel.sh [options] [--] <worker-script>...
        tools/run-parallel.sh [options] --worker LABEL=SCRIPT ...
 
-  --jobs N              max concurrent workers (default 1)
+  --jobs N|auto         max concurrent workers (default 1; auto =
+                        sized from host CPUs/load/memory via
+                        dbh_auto_jobs, guest memsize from
+                        DBH_DOSBOX_MEMSIZE)
   --prepare CMD         run CMD once (bash -c) before workers, e.g.
                         --prepare './tools/build.sh && ./tools/stage.sh'
   --prepare-script FILE run FILE once instead of --prepare
@@ -84,7 +89,12 @@ while (( $# > 0 )); do
     esac
 done
 
-[[ "$JOBS" =~ ^[0-9]+$ ]] && (( JOBS >= 1 )) || { echo "run-parallel: --jobs must be a positive integer (got '$JOBS')" >&2; exit 2; }
+if [[ "$JOBS" == "auto" ]]; then
+    dbh_auto_jobs >/dev/null
+    echo "run-parallel: jobs=auto -> $DBH_JOBS_RESOLVED (cpus=$DBH_JOBS_CPUS load=$DBH_JOBS_LOAD avail=${DBH_JOBS_AVAIL_MB}MB per-instance=${DBH_JOBS_PER_INSTANCE_MB}MB cap=${DBH_JOBS_MAX:-8})"
+    JOBS="$DBH_JOBS_RESOLVED"
+fi
+[[ "$JOBS" =~ ^[0-9]+$ ]] && (( JOBS >= 1 )) || { echo "run-parallel: --jobs must be a positive integer or 'auto' (got '$JOBS')" >&2; exit 2; }
 (( ${#WORKER_SPECS[@]} > 0 )) || { echo "usage: $0 <worker-script>..." >&2; exit 2; }
 if [[ -n "$PREPARE_CMD" && -n "$PREPARE_SCRIPT" ]]; then
     echo "run-parallel: set only one of --prepare / --prepare-script" >&2; exit 2

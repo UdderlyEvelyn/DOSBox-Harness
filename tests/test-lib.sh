@@ -279,6 +279,28 @@ else
     echo "ok - consumer template sim skipped (no .git in this checkout)"
 fi
 
+# --- automatic jobs sizing -------------------------------------------------------
+check "jobs_for: cap binds (16c, plenty mem)" \
+    test "$(dbh_jobs_for_resources 16 32768 256 0 8 1)" = 8
+check "jobs_for: CPU binds below cap" \
+    test "$(dbh_jobs_for_resources 16 32768 256 0 99 1)" = 15
+check "jobs_for: reserve leaves 1 on a 2-core host" \
+    test "$(dbh_jobs_for_resources 2 1024 256 0 8 1)" = 1
+check "jobs_for: memory binds" \
+    test "$(dbh_jobs_for_resources 8 512 256 0 8 1)" = 2
+check "jobs_for: single core still gets 1" \
+    test "$(dbh_jobs_for_resources 1 99999 256 0 8 1)" = 1
+check "jobs_for: high load reduces CPU headroom" \
+    test "$(dbh_jobs_for_resources 16 32768 256 14.5 99 1)" = 1
+check "jobs_for: moderate load (2.93 on 16c) -> 13" \
+    test "$(dbh_jobs_for_resources 16 55296 256 2.93 99 1)" = 13
+check "auto_jobs computes a sane number on this host" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; dbh_auto_jobs >/dev/null; n="$DBH_JOBS_RESOLVED"; [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 && "$n" -le "${DBH_JOBS_MAX:-8}" && -n "$DBH_JOBS_CPUS" && -n "$DBH_JOBS_AVAIL_MB" ]]' _ "$ROOT"
+check "auto_jobs honours DBH_JOBS_MAX cap" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; [[ "$(DBH_JOBS_MAX=2 dbh_auto_jobs)" -le 2 ]]' _ "$ROOT"
+check "auto_jobs honours explicit per-instance estimate" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; DBH_JOB_MEM_MB=999999 dbh_auto_jobs >/dev/null; [[ "$DBH_JOBS_PER_INSTANCE_MB" == 999999 && "$DBH_JOBS_RESOLVED" == 1 ]]' _ "$ROOT"
+
 # --- command building --------------------------------------------------------
 DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \

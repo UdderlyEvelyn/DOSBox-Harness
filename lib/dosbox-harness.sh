@@ -1081,6 +1081,77 @@ dbh_outcome_label() {
     esac
 }
 
+# --- automatic concurrency sizing --------------------------------------------
+# DOSBox-X at cycles=max is CPU-bound (one busy core per instance), so
+# jobs are sized by usable CPUs -- adjusted for current load -- and
+# capped by memory: MemAvailable / per-instance cost (guest memsize
+# plus emulator overhead; measured ~176 MiB RSS at the 64 MiB default,
+# so 192 MiB of headroom is a deliberately conservative allowance).
+# Pure arithmetic core (testable): args are
+#   CPUS AVAIL_MB PER_INSTANCE_MB LOAD MAX_JOBS RESERVE_CPUS
+dbh_jobs_for_resources() {
+    local cpus="$1" avail_mb="$2" per_mb="$3" load="$4" max_jobs="$5" reserve="$6"
+    (( per_mb >= 1 )) || per_mb=1
+    (( max_jobs >= 1 )) || max_jobs=1
+    local load_centi=0 load_int load_frac
+    load_int="${load%%.*}"
+    if [[ "$load" == *.* ]]; then
+        load_frac="${load#*.}"
+    else
+        load_frac="0"
+    fi
+    load_frac="${load_frac}00"
+    load_centi=$(( ${load_int:-0} * 100 + ${load_frac:0:2} ))
+    local cpu_usable=$(( cpus - reserve ))
+    (( cpu_usable < 1 )) && cpu_usable=1
+    local load_usable=$(( (cpus * 100 - load_centi) / 100 ))
+    (( load_usable < 1 )) && load_usable=1
+    (( cpu_usable > load_usable )) && cpu_usable="$load_usable"
+    local mem_jobs=$(( avail_mb / per_mb ))
+    (( mem_jobs < 1 )) && mem_jobs=1
+    local jobs="$cpu_usable"
+    (( jobs > mem_jobs )) && jobs="$mem_jobs"
+    (( jobs > max_jobs )) && jobs="$max_jobs"
+    (( jobs < 1 )) && jobs=1
+    printf '%s\n' "$jobs"
+}
+
+# Recommended --jobs for this host.  Prints the number and sets
+# DBH_JOBS_RESOLVED / DBH_JOBS_CPUS / DBH_JOBS_LOAD /
+# DBH_JOBS_AVAIL_MB / DBH_JOBS_PER_INSTANCE_MB for callers that
+# want to log the reasoning.  Optional arg: guest memsize MiB
+# (default $DBH_DOSBOX_MEMSIZE, itself defaulting to 64).
+# Overrides: DBH_JOBS_MAX (8), DBH_JOBS_RESERVE_CPUS (1),
+# DBH_JOB_MEM_MB (explicit per-instance estimate),
+# DBH_JOB_MEM_OVERHEAD_MB (192).
+dbh_auto_jobs() {
+    local guest_mb="${1:-$(dbh_env DOSBOX_MEMSIZE DOSBOX_MEMSIZE 64)}"
+    [[ "$guest_mb" =~ ^[0-9]+$ ]] || guest_mb=64
+    local cpus=""
+    cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+    [[ "$cpus" =~ ^[0-9]+$ ]] || cpus=2
+    local avail_mb=4096
+    if [[ -r /proc/meminfo ]]; then
+        avail_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"
+        [[ "$avail_mb" =~ ^[0-9]+$ ]] || avail_mb=4096
+    fi
+    local load="0"
+    [[ -r /proc/loadavg ]] && load="$(awk '{print $1}' /proc/loadavg)"
+    local per_mb="${DBH_JOB_MEM_MB:-}"
+    if [[ -z "$per_mb" ]]; then
+        local overhead="${DBH_JOB_MEM_OVERHEAD_MB:-192}"
+        [[ "$overhead" =~ ^[0-9]+$ ]] || overhead=192
+        per_mb=$(( guest_mb + overhead ))
+    fi
+    DBH_JOBS_CPUS="$cpus"
+    DBH_JOBS_LOAD="$load"
+    DBH_JOBS_AVAIL_MB="$avail_mb"
+    DBH_JOBS_PER_INSTANCE_MB="$per_mb"
+    DBH_JOBS_RESOLVED="$(dbh_jobs_for_resources "$cpus" "$avail_mb" "$per_mb" \
+        "$load" "${DBH_JOBS_MAX:-8}" "${DBH_JOBS_RESERVE_CPUS:-1}")"
+    printf '%s\n' "$DBH_JOBS_RESOLVED"
+}
+
 # Write <log-dir>/summary.txt for this run (folded in from CFlat's
 # test-dosbox.sh per-run summary): a small key=value record kept
 # with the preserved logs after the stage is gone, so a failure can
