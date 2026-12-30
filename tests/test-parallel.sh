@@ -113,6 +113,17 @@ else
     bad "--jobs auto (rc=$rc): $out"
 fi
 
+# --- default jobs is auto ---------------------------------------------------------
+out="$(env -u DBH_JOBS "$ROOT/tools/run-parallel.sh" --no-dump-logs \
+        --work-root "$TMP/work" --stage-template "$TMP/template" \
+        --worker solo="$TMP/workers/ok-worker.sh" 2>&1)"
+rc=$?
+if [[ "$rc" == 0 ]] && case "$out" in *"jobs=auto -> "*) true ;; *) false ;; esac; then
+    note "default --jobs is auto (no --jobs/DBH_JOBS given)"
+else
+    bad "default jobs auto (rc=$rc): $out"
+fi
+
 if (( fail )); then
     echo "test-parallel: FAILURES" >&2
     exit 1

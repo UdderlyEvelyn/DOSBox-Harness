@@ -11,7 +11,7 @@ export DBH_HARNESS_ROOT="$HARNESS_ROOT"
 export DBH_PROJECT_ROOT="${DBH_PROJECT_ROOT:-$HARNESS_ROOT}"
 
 exec "$HARNESS_ROOT/tools/run-parallel.sh" \
-    --jobs "${JOBS:-2}" \
+    --jobs "${JOBS:-auto}" \
     --stage-template "$HARNESS_ROOT/examples/stage-template" \
     --worker hello-a="$HARNESS_ROOT/examples/worker-hello.sh" \
     --worker hello-b="$HARNESS_ROOT/examples/worker-hello.sh"

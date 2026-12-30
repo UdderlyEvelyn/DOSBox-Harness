@@ -43,10 +43,10 @@ usage() {
 Usage: tools/run-parallel.sh [options] [--] <worker-script>...
        tools/run-parallel.sh [options] --worker LABEL=SCRIPT ...
 
-  --jobs N|auto         max concurrent workers (default 1; auto =
+  --jobs N|auto         max concurrent workers (default: auto,
                         sized from host CPUs/load/memory via
                         dbh_auto_jobs, guest memsize from
-                        DBH_DOSBOX_MEMSIZE)
+                        DBH_DOSBOX_MEMSIZE; DBH_JOBS overrides)
   --prepare CMD         run CMD once (bash -c) before workers, e.g.
                         --prepare './tools/build.sh && ./tools/stage.sh'
   --prepare-script FILE run FILE once instead of --prepare
@@ -62,7 +62,7 @@ Usage: tools/run-parallel.sh [options] [--] <worker-script>...
 EOF
 }
 
-JOBS="${DBH_JOBS:-1}"
+JOBS="${DBH_JOBS:-auto}"
 PREPARE_CMD=""
 PREPARE_SCRIPT=""
 STAGE_TEMPLATE=""

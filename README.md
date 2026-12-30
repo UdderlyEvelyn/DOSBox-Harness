@@ -122,7 +122,8 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_REQUIRE_HARNESS_STAMP` | unset | `1` = refuse launches when the harness fingerprint differs from `build/.harness-fingerprint` (stamp via `make stamp`); `warn` = warn only. Provenance recording is always on. |
 | `DBH_PAPERS_PLEASE_LIB` | sibling probe | Explicit path to Papers-Please's `lib/papers-please.sh`; unset probes `../Papers-Please` beside harness/project, then embedded fallback. |
 | `DBH_HARNESS_ALWAYS_UPDATE` | unset | Consumer convention (honoured by the consumer's fetch wrapper, e.g. CFlat's): `1` = per-attempt HEAD check performs a real sync to stable HEAD instead of only prompting; sync failure refuses the run. |
-| `DBH_JOBS_MAX` / `DBH_JOBS_RESERVE_CPUS` / `DBH_JOB_MEM_MB` / `DBH_JOB_MEM_OVERHEAD_MB` | `8` / `1` / unset / `192` | `run-parallel.sh --jobs auto` sizing (`dbh_auto_jobs`): cap, CPUs kept free for the host, explicit per-instance memory estimate (else guest memsize + overhead). |
+| `DBH_JOBS` | `auto` | Default `--jobs` for `run-parallel.sh` (host-sized via `dbh_auto_jobs`); an integer pins concurrency. |
+| `DBH_JOBS_MAX` / `DBH_JOBS_RESERVE_CPUS` / `DBH_JOB_MEM_MB` / `DBH_JOB_MEM_OVERHEAD_MB` | `8` / `1` / unset / `192` | Auto sizing knobs: cap, CPUs kept free for the host, explicit per-instance memory estimate (else guest memsize + overhead). |
 | `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
 | `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |
