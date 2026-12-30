@@ -54,7 +54,17 @@ the consumer repo records the harness commit + tree hash, a fetch
 script installs that exact tree into e.g.
 `third_party/dosbox-harness/`, and the consumer defaults
 `DBH_HARNESS_ROOT` there. Updating = bump the pin, re-fetch, run
-the consumer's tests. A canonical consumer template ships in
+the consumer's tests. **Gitignore the installed tree in the
+consumer repo** (`/third_party/dosbox-harness/`): the committed
+pin manifest + fetch script are the record; the tree itself is
+fetch output (like a deps cache), so pin bumps stay one-line
+diffs and nobody hand-edits or reviews vendored code in the
+consumer. Fresh clones install it on first use (consumers should
+auto-fetch when the vendor dest is missing, as CFlat's
+`test-dosbox.sh` does). Exception: the harness's *own* vendored
+Papers-Please is a single committed file
+(`lib/vendor/papers-please.sh`) so a harness clone works offline
+with the loaded library rather than only the embedded fallback. A canonical consumer template ships in
 `consumer/` (`fetch-harness.sh` + `dosbox-harness.pin.example` —
 copy into your `tools/` + `deps/`, run `--update-pin` once); CFlat
 is the worked example (`deps/dosbox-harness.pin` +
