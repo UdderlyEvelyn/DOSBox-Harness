@@ -45,10 +45,12 @@ cp "$TMP/workers/ok-worker.sh" "$TMP/workers/ok2-worker.sh"
 cat > "$TMP/workers/manifest-worker.sh" <<EOF
 #!/usr/bin/env bash
 set -uo pipefail
+_t0="\$(date +%s%N)"
 source "$ROOT/lib/dosbox-harness.sh"
 dbh_run_setup "\$DBH_WORKER_LABEL"
 [[ -f "\$DBH_LOG_DIR/env-manifest.txt" ]] || { echo "no env manifest in worker log dir" >&2; exit 1; }
 grep -qx "DBH_STAGE_ROOT=\$DBH_STAGE_ROOT" "\$DBH_LOG_DIR/env-manifest.txt" || { echo "manifest stage mismatch" >&2; exit 1; }
+dbh_timing_note case "slowcase-\$DBH_WORKER_LABEL" "\$_t0"
 echo "manifest-ok-\$DBH_WORKER_LABEL"
 EOF
 chmod +x "$TMP/workers/"*.sh
@@ -172,6 +174,14 @@ if [[ -f "$workdir3/perf.txt" ]] \
     note "suite perf.txt aggregates batch/worker wall times"
 else
     bad "suite perf.txt aggregate (workdir3=$workdir3)"
+    cat "$workdir3/perf.txt" >&2 2>/dev/null || true
+fi
+if grep -qx 'slowest_cases_begin' "$workdir3/perf.txt" \
+   && grep -Eq '^case slowcase-malpha [0-9]+\.[0-9]{3}$' "$workdir3/perf.txt" \
+   && grep -Eq '^case slowcase-mbeta [0-9]+\.[0-9]{3}$' "$workdir3/perf.txt"; then
+    note "perf.txt aggregates slowest worker cases from timing notes"
+else
+    bad "perf.txt slowest-cases aggregation (workdir3=$workdir3)"
     cat "$workdir3/perf.txt" >&2 2>/dev/null || true
 fi
 

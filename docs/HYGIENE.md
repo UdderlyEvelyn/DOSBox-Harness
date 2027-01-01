@@ -56,6 +56,13 @@ is gone. Each run also leaves `env-manifest.txt` there: the
 resolved-effective harness env (launch *input* provenance, beside
 the fingerprint's launch-*code* provenance) — preserve-before-delete
 covers it like every other log-dir artifact.
+- **Measure first, then optimize the dominant phase.** Record
+  per-case/per-suite wall times (`perf.txt`, `dbh_timing_note`
+  records) before changing anything. Classify fixtures
+  build-dominated vs run-dominated from those records: env-gate
+  build-opt reductions (e.g. unoptimized guest compiles) to
+  build-dominated smokes only — runtime-dominated guests keep full
+  optimization (measured 4× slower unoptimized, CFlat 2027-01-01).
 
 ## Configuration gotchas
 

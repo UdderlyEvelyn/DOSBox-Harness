@@ -494,6 +494,17 @@ check "fork ensure: current cache is a no-op even with always-update" \
     bash -c "$ENS_COMMON; export DBH_HARNESS_ALWAYS_UPDATE=1; dbh_ensure_dosbox_x_current; rc=\$?; [[ \$rc == 0 && ! -e \"\$5\" ]]" \
     _ "$MF_LIB" "$TMP/proj" "$TMP/ens5" "$TMP/fake-fetcher.sh" "$TMP/ens5.log"
 
+# --- timing notes (generalized gate instrumentation) ---------------------------
+check "timing_note: appends kind/name/seconds.ms under DBH_LOG_DIR by default" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" DBH_LOG_DIR=\"\$3\"; unset DBH_TEST_TIMINGS; mkdir -p \"\$3\"; _t0=\$(date +%s%N); sleep 0.05; dbh_timing_note case 'my case' \"\$_t0\"; grep -Eq '^case my_case [0-9]+\\.[0-9]{3}\$' \"\$3/timings.txt\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/tn1"
+check "timing_note: DBH_TEST_TIMINGS overrides the default file" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" DBH_LOG_DIR=\"\$3\" DBH_TEST_TIMINGS=\"\$4\"; mkdir -p \"\$3\"; dbh_timing_note suite s1 \"\$(date +%s%N)\"; grep -Eq '^suite s1 [0-9]+\\.[0-9]{3}\$' \"\$4\" && [[ ! -e \"\$3/timings.txt\" ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/tn2" "$TMP/tn2-shared.txt"
+check "timing_note: no log dir and no env is a silent no-op" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; unset DBH_LOG_DIR DBH_TEST_TIMINGS; dbh_timing_note case x \"\$(date +%s%N)\"; [[ \$? == 0 ]]" \
+    _ "$MF_LIB" "$TMP/proj"
+
 # --- run wall time -------------------------------------------------------------
 if command -v python3 >/dev/null 2>&1; then
     cat > "$TMP/fake-dosbox-sleep" <<'EOF'

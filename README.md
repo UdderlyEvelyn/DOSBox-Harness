@@ -174,6 +174,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_MCP_PORT` | unset | DOSBox-X MCP/debug server port. |
 | `DBH_DOSBOX_EXTRA_SETS` / `DBH_DOSBOX_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch` (recorded as `present=1` in the env manifest). |
 | `DBH_ENV_MANIFEST` | on | `0` disables the per-run `env-manifest.txt` in the log dir (resolved harness env + declared guest-env pairs; see `docs/ENV-MANIFEST.md`). Any other value, incl. unset, means on. |
+| `DBH_TEST_TIMINGS` | unset | Shared timings file for `dbh_timing_note` (`kind name seconds` per line, millisecond precision); unset = per-log-dir `timings.txt`. `run-parallel.sh` aggregates worker timing notes onto its `perf.txt` slowest-cases section. |
 
 ## Maintainer contract
 

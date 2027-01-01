@@ -226,6 +226,10 @@ start_worker() {
             TMPDIR="$tmpdir"
             DBH_TMPDIR="$tmpdir"
         )
+        # A gate-level shared timings file flows to workers as-is;
+        # otherwise dbh_timing_note defaults to each worker's
+        # logs/timings.txt, aggregated below.
+        [[ -n "${DBH_TEST_TIMINGS:-}" ]] && worker_env+=("DBH_TEST_TIMINGS=$DBH_TEST_TIMINGS")
         if [[ -n "$STAGE_TEMPLATE" ]]; then
             if ! dbh_stage_clone "$STAGE_TEMPLATE" "$stage" "$clone_log"; then
                 echo "run-parallel: failed to clone stage template for $label" >&2
@@ -326,6 +330,27 @@ avg_ns=0
 } > "$WORK_ROOT/perf.txt" 2>/dev/null \
     || echo "run-parallel: warning: could not write $WORK_ROOT/perf.txt" >&2
 echo "run-parallel: perf batch_wall=$(fmt_secs $(( batch_end_ns - batch_start_ns )))s slowest=${slowest_label:-none} -> $WORK_ROOT/perf.txt"
+
+# Slowest individual cases from worker timing notes (dbh_timing_note):
+# append the top 20 across all worker logs (+ a gate-shared timings
+# file when DBH_TEST_TIMINGS points at one) to perf.txt.
+timing_files=()
+for f in "$WORK_ROOT"/*/logs/timings.txt; do
+    [[ -f "$f" ]] && timing_files+=("$f")
+done
+if [[ -n "${DBH_TEST_TIMINGS:-}" && -f "$DBH_TEST_TIMINGS" ]]; then
+    timing_files+=("$DBH_TEST_TIMINGS")
+fi
+if (( ${#timing_files[@]} > 0 )); then
+    {
+        echo "slowest_cases_begin"
+        sort -k3,3nr "${timing_files[@]}" 2>/dev/null | head -20
+        echo "slowest_cases_end"
+    } >> "$WORK_ROOT/perf.txt" 2>/dev/null || true
+    echo "run-parallel: slowest cases:"
+    sort -k3,3nr "${timing_files[@]}" 2>/dev/null | head -5 \
+        | while read -r tk tn ts; do echo "  $tk $tn ${ts}s"; done
+fi
 
 overall=0
 (( interrupted )) && overall=1

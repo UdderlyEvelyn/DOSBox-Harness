@@ -1418,6 +1418,40 @@ _dbh_perf_finish() {
     fi
 }
 
+# Append one timing record ("kind name seconds") for suite/case/phase
+# wall-time work (generalized from CFlat's gate instrumentation).
+# START_NS is a `date +%s%N` stamp taken before the work; duration is
+# written with millisecond precision.  Names/kinds have whitespace
+# collapsed to '_' so the file stays three-field parseable
+# (sort -k3,3nr).  Default file: $DBH_TEST_TIMINGS when set (a gate
+# may point every suite/worker at one shared timings file), else
+# $DBH_LOG_DIR/timings.txt in the current run/worker log dir; with
+# neither available this is a no-op.  Never fails the caller.
+# Usage:
+#   _t0=$(date +%s%N); ...work...; dbh_timing_note suite my-suite "$_t0"
+dbh_timing_note() {
+    local kind="${1:-}" name="${2:-}" start="${3:-}" file="${4:-}"
+    [[ -n "$kind" && -n "$name" && "$start" =~ ^[0-9]+$ ]] || return 0
+    if [[ -z "$file" ]]; then
+        file="${DBH_TEST_TIMINGS:-}"
+        if [[ -z "$file" && -n "${DBH_LOG_DIR:-}" ]]; then
+            file="$DBH_LOG_DIR/timings.txt"
+        fi
+    fi
+    [[ -n "$file" ]] || return 0
+    local clean_kind="" clean_name="" now="" diff=0
+    clean_kind="$(printf '%s' "$kind" | tr -s ' \t' '_')"
+    clean_name="$(printf '%s' "$name" | tr -s ' \t' '_')"
+    now="$(_dbh_perf_now_ns)"
+    diff=$(( now - start ))
+    (( diff < 0 )) && diff=0
+    mkdir -p "$(dirname "$file")" 2>/dev/null || true
+    printf '%s %s %d.%03d\n' "$clean_kind" "$clean_name" \
+        $(( diff / 1000000000 )) $(( (diff % 1000000000) / 1000000 )) \
+        >> "$file" 2>/dev/null || true
+    return 0
+}
+
 # Poll until every marker appears in $1 (the guest trace/log file),
 # the session dies, or the timeout passes.  This is the loop Free9x's
 # batch/smoke/debug runners each hand-rolled (evidence-complete early
