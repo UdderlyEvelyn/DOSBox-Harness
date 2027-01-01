@@ -97,13 +97,9 @@ DBH_RUN_STATUS=""
 DBH_DOSBOX_SF2="${DBH_DOSBOX_SF2:-}"
 DBH_TRACE_NAME="${DBH_TRACE_NAME:-}"
 DBH_BATCH_NAME="${DBH_BATCH_NAME:-}"
-# Run performance counters (see dbh_perf_sample): launch stamp plus
-# sampled host stats for the emulator session tree.
+# Run wall-time stamps (see dbh_write_run_summary).
 DBH_LAUNCH_START_NS=""
-DBH_PERF_CPU_TICKS=0
-DBH_PERF_PEAK_RSS_KB=0
-DBH_PERF_SAMPLE_NS=0
-DBH_PERF_END_NS=0
+DBH_LAUNCH_END_NS=0
 declare -a DBH_DOSBOX_COMMAND=()
 # Legacy mirrors, kept in sync by launch/cleanup for old scripts.
 F9X_DOSBOX_PID=""
@@ -1035,8 +1031,7 @@ dbh_cleanup() {
     DBH_DOSBOX_LOG=""
     DBH_DOSBOX_PID=""; DBH_DOSBOX_PGID=""; DBH_DOSBOX_SID=""
     DBH_DOSBOX_PIDFILE=""; DBH_DOSBOX_STATUSFILE=""; DBH_DOSBOX_REGISTRY=""
-    DBH_LAUNCH_START_NS=""; DBH_PERF_CPU_TICKS=0; DBH_PERF_PEAK_RSS_KB=0
-    DBH_PERF_SAMPLE_NS=0; DBH_PERF_END_NS=0
+    DBH_LAUNCH_START_NS=""; DBH_LAUNCH_END_NS=0
     F9X_DOSBOX_PID=""; F9X_DOSBOX_PGID=""; F9X_DOSBOX_SID=""
     F9X_DOSBOX_PIDFILE=""; F9X_DOSBOX_STATUSFILE=""; F9X_DOSBOX_REGISTRY=""
 }
@@ -1168,18 +1163,13 @@ dbh_launch() {
     fi
 
     DBH_LAUNCH_START_NS="$(_dbh_perf_now_ns)"
-    DBH_PERF_CPU_TICKS=0
-    DBH_PERF_PEAK_RSS_KB=0
-    DBH_PERF_SAMPLE_NS=0
-    DBH_PERF_END_NS=0
+    DBH_LAUNCH_END_NS=0
     "${setsid_cmd[@]}" bash -c '
         echo $$ > "$1"
         status_file="$2"
         shift 2
         "$@"
         status=$?
-        read -r -a _f < "/proc/$$/stat" 2>/dev/null || true
-        echo $(( ${_f[13]:-0} + ${_f[14]:-0} + ${_f[15]:-0} + ${_f[16]:-0} )) > "$status_file.perf" 2>/dev/null || true
         printf "%s\n" "$status" > "$status_file"
         exit "$status"
     ' dbh-dosbox-wrapper "$pidfile" "$statusfile" \
@@ -1260,63 +1250,23 @@ dbh_exit_status() {
 }
 
 # --------------------------------------------------------------------------
-# Run performance metrics (host process stats)
+# Run wall time
 # --------------------------------------------------------------------------
-# DOSBox-X exposes no host-side CPU/memory accounting (and its internal
-# counters measure emulated time, which cycles=max deliberately
-# decouples from wall time), so the harness measures the emulator
-# SESSION TREE from /proc: wall time from the launch stamp, CPU ticks
-# (utime+stime+cutime+cstime summed over the session — exact at clean
-# exit via the wrapper's own timers, sampled otherwise), and peak
-# summed RSS (VmRSS sampled by the wait loops; per-process peaks are
-# monotonic in VmHWM but the summed-sample peak is the comparable
-# suite-over-suite number). Recorded additively in summary.txt:
-# wall_seconds / cpu_seconds / avg_cpu_pct / peak_rss_kb.
+# Wall time only, by decision (2027-01-01): DOSBox-X exposes no host
+# CPU/memory accounting, and its internal counters measure emulated
+# time/title-bar FPS — neither is a batch-usable run-cost metric.
+# The number suite optimization needs is host wall time, stamped at
+# launch and at first observed finish (exit / evidence / timeout),
+# recorded additively in summary.txt as wall_seconds.
 
 _dbh_perf_now_ns() {
     date +%s%N
 }
 
-# Sample the emulator session tree once: refresh DBH_PERF_CPU_TICKS
-# and the peak summed RSS. Cheap (one /proc scan + status reads for
-# session members only); called by the wait loops and by
-# dbh_write_run_summary when the session is still alive.
-dbh_perf_sample() {
-    [[ -n "${DBH_DOSBOX_SID:-}" ]] || return 0
-    local sid="$DBH_DOSBOX_SID"
-    local cpu=0 rss_sum=0 found=0
-    local stat pid rest
-    for stat in /proc/[0-9]*/stat; do
-        [[ -r "$stat" ]] || continue
-        pid="${stat#/proc/}"
-        pid="${pid%/stat}"
-        rest="$(< "$stat")" || continue
-        rest="${rest#*) }"
-        # shellcheck disable=SC2086
-        set -- $rest
-        [[ "${4:-}" == "$sid" ]] || continue
-        found=1
-        # After the ") " strip: $12..$15 = utime, stime, cutime, cstime.
-        cpu=$(( cpu + ${12:-0} + ${13:-0} + ${14:-0} + ${15:-0} ))
-        local key value
-        while read -r key value _; do
-            if [[ "$key" == "VmRSS:" ]]; then
-                rss_sum=$(( rss_sum + value ))
-            fi
-        done < "/proc/$pid/status" 2>/dev/null
-    done
-    if (( found )); then
-        DBH_PERF_CPU_TICKS=$cpu
-        DBH_PERF_SAMPLE_NS="$(_dbh_perf_now_ns)"
-        (( rss_sum > DBH_PERF_PEAK_RSS_KB )) && DBH_PERF_PEAK_RSS_KB=$rss_sum
-    fi
-    return 0
-}
-
 # Stamp the run end once (first observed exit / evidence / timeout).
 _dbh_perf_finish() {
-    if [[ -z "${DBH_PERF_END_NS:-0}" || "${DBH_PERF_END_NS:-0}" == "0" ]]; then
-        DBH_PERF_END_NS="$(_dbh_perf_now_ns)"
+    if [[ -z "${DBH_LAUNCH_END_NS:-0}" || "${DBH_LAUNCH_END_NS:-0}" == "0" ]]; then
+        DBH_LAUNCH_END_NS="$(_dbh_perf_now_ns)"
     fi
 }
 
@@ -1351,7 +1301,6 @@ dbh_wait_for_evidence() {
             _dbh_perf_finish
             return 1
         fi
-        dbh_perf_sample
         sleep 0.25
     done
     _dbh_perf_finish
@@ -1375,7 +1324,6 @@ dbh_wait_timeout() {
             _dbh_perf_finish
             return 1
         fi
-        dbh_perf_sample
         sleep 0.25
     done
     _dbh_perf_finish
@@ -1490,33 +1438,14 @@ dbh_write_run_summary() {
     owner_start="$(dbh_stat_field $$ 20 2>/dev/null || echo 0)"
     local finished=""
     finished="$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || echo unknown)"
-    # Performance fields (only when dbh_launch stamped this shell):
-    # wall from launch stamp to run end (exact wrapper-perf mtime on
-    # clean exit, else first observed finish / now); CPU from the
-    # wrapper-reported tree timers when present, else last sample.
-    local wall_ns=0 cpu_ticks=0 end_ns=0 cpu_pct="0.0"
+    # Wall time (only when dbh_launch stamped this shell): launch
+    # stamp to first observed finish, else to summary-write time.
+    local wall_ns=0
     if [[ -n "${DBH_LAUNCH_START_NS:-}" ]]; then
-        dbh_perf_sample
-        end_ns="${DBH_PERF_END_NS:-0}"
-        if [[ -n "${DBH_DOSBOX_STATUSFILE:-}" && -f "$DBH_DOSBOX_STATUSFILE.perf" ]]; then
-            cpu_ticks="$(cat "$DBH_DOSBOX_STATUSFILE.perf" 2>/dev/null || true)"
-            [[ "$cpu_ticks" =~ ^[0-9]+$ ]] || cpu_ticks=0
-            local perf_mtime=""
-            perf_mtime="$(date -r "$DBH_DOSBOX_STATUSFILE.perf" +%s%N 2>/dev/null || true)"
-            [[ "$perf_mtime" =~ ^[0-9]+$ ]] && end_ns="$perf_mtime"
-        else
-            cpu_ticks="${DBH_PERF_CPU_TICKS:-0}"
-        fi
+        local end_ns="${DBH_LAUNCH_END_NS:-0}"
         [[ "$end_ns" =~ ^[0-9]+$ && "$end_ns" != "0" ]] || end_ns="$(_dbh_perf_now_ns)"
         wall_ns=$(( end_ns - DBH_LAUNCH_START_NS ))
         (( wall_ns < 0 )) && wall_ns=0
-        if (( wall_ns > 0 && cpu_ticks > 0 )); then
-            local hzticks=""
-            hzticks="$(getconf CLK_TCK 2>/dev/null || echo 100)"
-            [[ "$hzticks" =~ ^[0-9]+$ ]] || hzticks=100
-            cpu_pct="$(awk -v c="$cpu_ticks" -v hz="$hzticks" -v w="$wall_ns" \
-                'BEGIN { printf "%.1f", (c / hz) * 1000000000 / w * 100 }' 2>/dev/null || echo "0.0")"
-        fi
     fi
     {
         echo "run_id=${DBH_RUN_ID:-}"
@@ -1540,13 +1469,6 @@ dbh_write_run_summary() {
         echo "pid=${DBH_DOSBOX_PID:-}"
         if [[ -n "${DBH_LAUNCH_START_NS:-}" ]]; then
             printf 'wall_seconds=%d.%03d\n' $(( wall_ns / 1000000000 )) $(( (wall_ns % 1000000000) / 1000000 ))
-            local _hz=""
-            _hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
-            [[ "$_hz" =~ ^[0-9]+$ ]] || _hz=100
-            local _cpu_ms=$(( cpu_ticks * 1000 / _hz ))
-            printf 'cpu_seconds=%d.%03d\n' $(( _cpu_ms / 1000 )) $(( _cpu_ms % 1000 ))
-            echo "avg_cpu_pct=$cpu_pct"
-            echo "peak_rss_kb=${DBH_PERF_PEAK_RSS_KB:-0}"
         fi
         echo "owner_pid=$$"
         echo "owner_start=$owner_start"
@@ -1578,4 +1500,3 @@ f9x_dosbox_command_init() { dbh_dosbox_command_init "$@"; }
 f9x_dosbox_launch() { dbh_launch "$@"; }
 f9x_dosbox_alive() { dbh_alive "$@"; }
 f9x_dosbox_exit_status() { dbh_exit_status "$@"; }
-f9x_dosbox_perf_sample() { dbh_perf_sample "$@"; }
