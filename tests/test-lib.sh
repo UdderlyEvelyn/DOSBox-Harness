@@ -373,6 +373,42 @@ check_not "stage_exe refuses edited-since-build artifact" \
 check "stage_exe allow-stale stages anyway" \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; PP_ALLOW_STALE=1 dbh_stage_exe app '$PP_PROJ/build/app.EXE' '$PP_PROJ/stage2/APP.EXE' '$PP_PROJ/build/app.EXE.stamp' '$PP_PROJ/build/app.EXE.inputs' '$PP_PROJ' './build.sh'"
 
+# --- per-run environment manifest (docs/ENV-MANIFEST.md) ---------------------
+MF_LIB="$ROOT/lib/dosbox-harness.sh"
+MF_UNSETS='unset DBH_STAGE_ROOT F9X_STAGE_ROOT DBH_LOG_DIR F9X_LOG_DIR DBH_RUN_ID DBH_TRACE_NAME DBH_BATCH_NAME'
+check "env manifest: run_setup writes [run] with resolved paths + header" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; dbh_run_setup mf1; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; [[ -f \"\$m\" ]] && grep -qx '\[run\]' \"\$m\" && grep -qx \"DBH_RUN_ID=\$DBH_RUN_ID\" \"\$m\" && grep -qx \"DBH_STAGE_ROOT=\$DBH_STAGE_ROOT\" \"\$m\" && grep -qx \"DBH_LOG_DIR=\$DBH_LOG_DIR\" \"\$m\" && grep -q \"^# dbh env manifest run_id=\$DBH_RUN_ID label=mf1 harness_fp=\" \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+mkdir -p "$TMP/mf-stage"
+check "env manifest: legacy F9X_STAGE_ROOT resolves canonical, owned=0" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; unset DBH_STAGE_ROOT DBH_LOG_DIR F9X_LOG_DIR DBH_RUN_ID; export F9X_STAGE_ROOT=\"\$3\"; dbh_run_setup mf2; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; grep -qx \"DBH_STAGE_ROOT=\$3\" \"\$m\" && grep -qx 'DBH_STAGE_OWNED=0' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/mf-stage"
+check "env manifest: DBH_ wins over legacy; launch defaults recorded" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX_CPUTYPE=386 F9X_DOSBOX_CPUTYPE=286 DBH_DOSBOX=/bin/true; dbh_run_setup mf3; dbh_dosbox_command_init; dbh_write_env_manifest launch; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; grep -qx 'DBH_DOSBOX_CPUTYPE=386' \"\$m\" && grep -qx 'DBH_DOSBOX_CYCLES=max' \"\$m\" && grep -qx 'DBH_DOSBOX_MEMSIZE=64' \"\$m\" && grep -qx 'DBH_DOSBOX_CORE=auto' \"\$m\" && grep -qx 'DBH_DOSBOX_HEADLESS=1' \"\$m\" && grep -q 'DBH_DOSBOX=.*/bin/true' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+check "env manifest: unset no-default var is omitted, not '0'" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX=/bin/true; dbh_run_setup mf3b; dbh_dosbox_command_init; dbh_write_env_manifest launch; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; grep -qx '\[launch\]' \"\$m\" && ! grep -q '^DBH_DOSBOX_CPUTYPE=' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+check "env manifest: guest-env pairs verbatim, FOO=0 preserved, undeclared absent" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX=/bin/true DBH_GUEST_ENV='FOO=0 BAR=baz'; dbh_run_setup mf4; dbh_dosbox_command_init; dbh_write_env_manifest launch; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; grep -qx '\[guest-env\]' \"\$m\" && grep -qx 'FOO=0' \"\$m\" && grep -qx 'BAR=baz' \"\$m\" && ! grep -q '^UNDECLARED=' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+check "env manifest: newline in a value cannot forge a manifest line" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX=/bin/true; export DBH_DOSBOX_CPUTYPE=\$'evil\\nFORGED=1'; dbh_run_setup mf5; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; dbh_dosbox_command_init; dbh_write_env_manifest launch; grep -qx 'DBH_DOSBOX_CPUTYPE=evilFORGED=1' \"\$m\" && ! grep -qx 'FORGED=1' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+check "env manifest: DBH_ENV_MANIFEST=0 writes nothing, setup still succeeds" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_ENV_MANIFEST=0; dbh_run_setup mf6; [[ ! -e \"\$DBH_LOG_DIR/env-manifest.txt\" ]]" \
+    _ "$MF_LIB" "$TMP/proj"
+check "env manifest: dbh_launch appends [launch] with resolved defaults" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX=/bin/true; dbh_run_setup mf7; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_cleanup; m=\"\$DBH_LOG_DIR/env-manifest.txt\"; [[ \$rc == 0 ]] && grep -qx '\[launch\]' \"\$m\" && grep -qx 'DBH_DOSBOX_CYCLES=max' \"\$m\" && grep -q 'DBH_DOSBOX=.*/bin/true' \"\$m\"" \
+    _ "$MF_LIB" "$TMP/proj"
+mkdir -p "$TMP/mf-rodir"
+check "env manifest: unwritable log dir warns but setup+launch still succeed" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; unset DBH_STAGE_ROOT F9X_STAGE_ROOT F9X_LOG_DIR DBH_RUN_ID; chmod 0555 \"\$3\"; export DBH_LOG_DIR=\"\$3\" DBH_DOSBOX=/bin/true; dbh_run_setup mf7w 2>\"\$2/mf7w.err\"; setup_rc=\$?; dbh_launch \"\$2/mf7w-dosbox.log\" -noconfig >>\"\$2/mf7w.err\" 2>&1; launch_rc=\$?; dbh_cleanup; chmod 0755 \"\$3\"; [[ \$setup_rc == 0 && \$launch_rc == 0 ]] && grep -q 'could not write env manifest' \"\$2/mf7w.err\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/mf-rodir"
+check "env manifest: launch var list in sync with README env table" \
+    bash -c 'source "$1"; for spec in "${DBH_MANIFEST_LAUNCH_VAR_SPECS[@]}"; do suffix="${spec%%:*}"; grep -Fq "DBH_${suffix}" "$2/README.md" || { echo "missing DBH_${suffix} in README" >&2; exit 1; }; done' \
+    _ "$MF_LIB" "$ROOT"
+
 if (( fail )); then
     echo "test-lib: FAILURES" >&2
     exit 1

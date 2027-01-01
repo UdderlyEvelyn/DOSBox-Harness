@@ -42,6 +42,15 @@ echo "prepare ran"
 echo prepared > "$DBH_PROJECT_ROOT/PREPARED.MARKER"
 EOF
 cp "$TMP/workers/ok-worker.sh" "$TMP/workers/ok2-worker.sh"
+cat > "$TMP/workers/manifest-worker.sh" <<EOF
+#!/usr/bin/env bash
+set -uo pipefail
+source "$ROOT/lib/dosbox-harness.sh"
+dbh_run_setup "\$DBH_WORKER_LABEL"
+[[ -f "\$DBH_LOG_DIR/env-manifest.txt" ]] || { echo "no env manifest in worker log dir" >&2; exit 1; }
+grep -qx "DBH_STAGE_ROOT=\$DBH_STAGE_ROOT" "\$DBH_LOG_DIR/env-manifest.txt" || { echo "manifest stage mismatch" >&2; exit 1; }
+echo "manifest-ok-\$DBH_WORKER_LABEL"
+EOF
 chmod +x "$TMP/workers/"*.sh
 
 # --- jobs=2 with one failure -------------------------------------------------
@@ -137,6 +146,23 @@ if command -v taskset >/dev/null 2>&1; then
     fi
 else
     echo "ok - taskset absent, single-CPU parallel test skipped"
+fi
+
+# --- per-worker env manifests ---------------------------------------------------
+out="$("$ROOT/tools/run-parallel.sh" --jobs 2 --no-dump-logs \
+        --work-root "$TMP/work-mf" --stage-template "$TMP/template" \
+        --worker malpha="$TMP/workers/manifest-worker.sh" \
+        --worker mbeta="$TMP/workers/manifest-worker.sh" 2>&1)"
+rc=$?
+workdir3="$(printf '%s\n' "$out" | sed -n 's/.*work=\([^ ]*\).*/\1/p' | head -1)"
+if [[ "$rc" == 0 ]] \
+   && [[ -f "$workdir3/malpha/logs/env-manifest.txt" ]] \
+   && [[ -f "$workdir3/mbeta/logs/env-manifest.txt" ]] \
+   && grep -Fqx "DBH_STAGE_ROOT=$workdir3/malpha/stage" "$workdir3/malpha/logs/env-manifest.txt" \
+   && grep -Fqx "DBH_STAGE_ROOT=$workdir3/mbeta/stage" "$workdir3/mbeta/logs/env-manifest.txt"; then
+    note "each worker log dir carries an env manifest naming its own stage"
+else
+    bad "worker env manifests (rc=$rc workdir3=$workdir3): $out"
 fi
 
 if (( fail )); then

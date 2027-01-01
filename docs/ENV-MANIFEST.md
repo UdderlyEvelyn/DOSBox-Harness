@@ -1,8 +1,10 @@
-# Proposal: per-run environment manifest (`env-manifest.txt`)
+# Per-run environment manifest (`env-manifest.txt`)
 
-Status: **proposal for handoff** (2027-01-01, from the Free9x investigations).
-No code yet. The implementing agent picks this up in this repo; Free9x-side
-adoption steps are listed at the end and are *not* part of this change.
+Status: **implemented** (2027-01-01) in `lib/dosbox-harness.sh`
+(`dbh_write_env_manifest`), proposed from the Free9x investigations.
+`make check` and `make smoke` green, with tests pinning cases 1–8
+below. Free9x-side adoption steps are listed at the end and are *not*
+part of this change.
 
 ## Problem
 
@@ -207,11 +209,11 @@ Free9x (the motivating consumer), after re-pinning:
 
 ## Acceptance / handoff checklist
 
-- [ ] `dbh_write_env_manifest` implemented per above; `make check` green.
-- [ ] `make smoke` green if a DOSBox-X binary is available.
-- [ ] README/DESIGN/HYGIENE updated; this file's status flipped to
+- [x] `dbh_write_env_manifest` implemented per above; `make check` green.
+- [x] `make smoke` green if a DOSBox-X binary is available.
+- [x] README/DESIGN/HYGIENE updated; this file's status flipped to
       implemented (or the proposal section removed once landed).
-- [ ] Committed locally on this repo's main (consumers sync to
+- [x] Committed locally on this repo's main (consumers sync to
       committed HEAD only — see `docs/UPDATING.md`); never push.
 - [ ] Notify the Free9x side with the commit id so it can re-pin.
 

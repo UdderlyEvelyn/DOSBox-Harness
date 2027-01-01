@@ -125,10 +125,12 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_JOBS` | `auto` | Default `--jobs` for `run-parallel.sh` (host-sized via `dbh_auto_jobs`); an integer pins concurrency. |
 | `DBH_JOBS_MAX` / `DBH_JOBS_RESERVE_CPUS` / `DBH_JOB_MEM_MB` / `DBH_JOB_MEM_OVERHEAD_MB` | `8` / `1` / unset / `192` | Auto sizing knobs: cap, CPUs kept free for the host, explicit per-instance memory estimate (else guest memsize + overhead). |
 | `DBH_KEEP_STAGE` | unset | `1` = never delete an owned stage. |
-| `DBH_DOSBOX_CYCLES` / `…_MEMSIZE` / `…_CORE` / `…_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
+| `DBH_DOSBOX_CYCLES` / `DBH_DOSBOX_MEMSIZE` / `DBH_DOSBOX_CORE` / `DBH_DOSBOX_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
+| `DBH_DOSBOX_XVFB` | unset | `1` = wrap the launch in a private `xvfb-run` (no dummy-driver injection; never implies `:0`/`:1`). |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |
 | `DBH_MCP_PORT` | unset | DOSBox-X MCP/debug server port. |
-| `DBH_DOSBOX_EXTRA_SETS` / `…_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch`. |
+| `DBH_DOSBOX_EXTRA_SETS` / `DBH_DOSBOX_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch` (recorded as `present=1` in the env manifest). |
+| `DBH_ENV_MANIFEST` | on | `0` disables the per-run `env-manifest.txt` in the log dir (resolved harness env + declared guest-env pairs; see `docs/ENV-MANIFEST.md`). Any other value, incl. unset, means on. |
 
 ## Maintainer contract
 

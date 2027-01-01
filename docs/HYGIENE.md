@@ -52,7 +52,10 @@ is deleted — the harness's preserved-log step exists for this. Each
 `run-batch.sh` run also leaves a `summary.txt` in its log dir
 (run-id, stage, log, timeout, exit status, outcome, owner/timestamps)
 so a failure can be triaged from the log dir alone after the stage
-is gone.
+is gone. Each run also leaves `env-manifest.txt` there: the
+resolved-effective harness env (launch *input* provenance, beside
+the fingerprint's launch-*code* provenance) — preserve-before-delete
+covers it like every other log-dir artifact.
 
 ## Configuration gotchas
 

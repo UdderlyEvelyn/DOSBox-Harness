@@ -16,6 +16,10 @@
 #   * Logs are preserved on disk (project build/ tree by default, never
 #     the tmpfs /tmp) and copied OUT of the stage before the stage is
 #     deleted.  Reaping removes registry/pid/status only -- never logs.
+#   * Every run writes env-manifest.txt into its log dir: the resolved-
+#     effective harness env ([run]/[launch]) plus declared guest-env
+#     pairs, so a log dir proves what the run was told to do, beside
+#     the fingerprint's proof of which code ran it (docs/ENV-MANIFEST.md).
 #
 # Consumers either source this file directly (dbh_* names) or keep using
 # the legacy F9X_* names: DBH_* variables win, F9X_* are honoured as
@@ -336,6 +340,7 @@ dbh_run_setup() {
         [[ -n "$DBH_BATCH_NAME" ]] || DBH_BATCH_NAME="B$$.BAT"
     fi
     export DBH_TRACE_NAME DBH_BATCH_NAME
+    dbh_write_env_manifest run
     return 0
 }
 
@@ -400,6 +405,187 @@ dbh_guest_env_lines() {
         [[ "$kv" == *=* ]] || continue
         printf 'set %s\r\n' "$kv"
     done
+}
+
+# --------------------------------------------------------------------------
+# Per-run environment manifest (docs/ENV-MANIFEST.md)
+# --------------------------------------------------------------------------
+# Every run records what it was TOLD to do (resolved-effective harness
+# env, after alias resolution and defaults) beside what the code was
+# (harness fingerprint), in $DBH_LOG_DIR/env-manifest.txt:
+# [run] at dbh_run_setup, [launch] + [guest-env] at dbh_launch. Guest
+# pairs are recorded verbatim (declaration order) as proof of what the
+# RUN.BAT generation was told to emit; whether the guest consumed them
+# remains the guest program's own startup log's job. Recording never
+# fails a launch: write failure warns on stderr and continues. Opt out
+# with DBH_ENV_MANIFEST=0 (any other value, incl. unset, means on).
+
+# Single source of truth for the [launch] vars recorded, and for the
+# README-sync test. Each entry: CANON_SUFFIX:LEGACY_SUFFIX:DEFAULT,
+# where DEFAULT is "." (omit when unset), "present" (record
+# present=1 when set), or a literal default applied through dbh_env.
+# DOSBOX (resolved command) and DOSBOX_HEADLESS (xvfb-adjusted) are
+# special-cased in _dbh_manifest_write_launch.
+declare -a DBH_MANIFEST_LAUNCH_VAR_SPECS=(
+    "DOSBOX:DOSBOX:."
+    "DOSBOX_HEADLESS:DOSBOX_HEADLESS:1"
+    "DOSBOX_XVFB:DOSBOX_XVFB:."
+    "DOSBOX_CYCLES:DOSBOX_CYCLES:max"
+    "DOSBOX_MEMSIZE:DOSBOX_MEMSIZE:64"
+    "DOSBOX_CORE:DOSBOX_CORE:auto"
+    "DOSBOX_CPUTYPE:DOSBOX_CPUTYPE:."
+    "ALLOW_CONCURRENT:DOSBOX_ALLOW_CONCURRENT:."
+    "REQUIRE_HARNESS_STAMP:-:."
+    "CAPTURE_WAVE:CAPTURE_WAVE:."
+    "MCP_PORT:MCP_PORT:."
+    "DOSBOX_EXTRA_SETS:DOSBOX_EXTRA_SETS:present"
+    "DOSBOX_EXTRA_ARGS:DOSBOX_EXTRA_ARGS:present"
+)
+
+_dbh_manifest_enabled() {
+    [[ "$(dbh_env ENV_MANIFEST ENV_MANIFEST "")" != "0" ]]
+}
+
+# A value must never forge extra manifest lines.
+_dbh_manifest_sanitize() {
+    local value="$1"
+    value="${value//$'\r'/}"
+    value="${value//$'\n'/}"
+    printf '%s' "$value"
+}
+
+_dbh_manifest_kv() { # KEY VALUE -- print sanitized KEY=value iff VALUE nonempty
+    [[ -n "$2" ]] || return 0
+    printf '%s=%s\n' "$1" "$(_dbh_manifest_sanitize "$2")"
+}
+
+_dbh_manifest_warn() {
+    echo "dbh: warning: could not write env manifest: $1" >&2
+}
+
+_dbh_manifest_header() {
+    local fp="${DBH_HARNESS_FP:-}"
+    if [[ -z "$fp" ]]; then
+        fp="$(dbh_harness_fingerprint 2>/dev/null || true)"
+        DBH_HARNESS_FP="$fp"
+    fi
+    local label="${DBH_RUN_LABEL:-$(dbh_env RUN_LABEL DOSBOX_LABEL "")}"
+    printf '# dbh env manifest run_id=%s label=%s harness_fp=%s\n' \
+        "$(_dbh_manifest_sanitize "${DBH_RUN_ID:-}")" \
+        "$(_dbh_manifest_sanitize "$label")" \
+        "$(_dbh_manifest_sanitize "$fp")"
+}
+
+_dbh_manifest_write_run() { # FILE -- truncate + [run] section
+    local file="$1"
+    mkdir -p "$DBH_LOG_DIR" 2>/dev/null || return 1
+    {
+        _dbh_manifest_header
+        echo "[run]"
+        _dbh_manifest_kv DBH_RUN_ID "${DBH_RUN_ID:-}"
+        _dbh_manifest_kv DBH_RUN_KEY "${DBH_RUN_KEY:-}"
+        _dbh_manifest_kv DBH_RUN_LABEL "${DBH_RUN_LABEL:-}"
+        _dbh_manifest_kv DBH_STAGE_ROOT "${DBH_STAGE_ROOT:-}"
+        _dbh_manifest_kv DBH_STAGE_OWNED "${DBH_STAGE_OWNED:-}"
+        _dbh_manifest_kv DBH_LOG_DIR "${DBH_LOG_DIR:-}"
+        _dbh_manifest_kv DBH_PROJECT_ROOT "${DBH_PROJECT_ROOT:-}"
+        _dbh_manifest_kv DBH_TRACE_NAME "${DBH_TRACE_NAME:-}"
+        _dbh_manifest_kv DBH_BATCH_NAME "${DBH_BATCH_NAME:-}"
+        _dbh_manifest_kv DBH_RUN_DIR "${DBH_RUN_DIR:-}"
+        _dbh_manifest_kv DBH_STAGE_BASE "${DBH_STAGE_BASE:-}"
+        _dbh_manifest_kv DBH_LOG_BASE "${DBH_LOG_BASE:-}"
+        _dbh_manifest_kv DBH_CAPTURE_BASE "${DBH_CAPTURE_BASE:-}"
+        _dbh_manifest_kv DBH_WORK_BASE "${DBH_WORK_BASE:-}"
+        _dbh_manifest_kv DBH_JOBS "${DBH_JOBS:-}"
+        _dbh_manifest_kv DBH_JOBS_RESOLVED "${DBH_JOBS_RESOLVED:-}"
+        _dbh_manifest_kv DBH_JOBS_MAX "${DBH_JOBS_MAX:-}"
+    } > "$file" 2>/dev/null
+}
+
+_dbh_manifest_write_launch() { # FILE -- append [launch] + [guest-env]
+    local file="$1"
+    {
+        echo "[launch]"
+        local spec suffix legacy def value key
+        for spec in "${DBH_MANIFEST_LAUNCH_VAR_SPECS[@]}"; do
+            suffix="${spec%%:*}"
+            legacy="${spec#*:}"
+            legacy="${legacy%%:*}"
+            def="${spec##*:}"
+            key="DBH_${suffix}"
+            case "$suffix" in
+                DOSBOX)
+                    if (( ${#DBH_DOSBOX_COMMAND[@]} > 0 )); then
+                        value="${DBH_DOSBOX_COMMAND[*]}"
+                    elif [[ "$legacy" == "-" ]]; then
+                        value="${!key:-}"
+                    else
+                        value="$(dbh_env "$suffix" "$legacy" "")"
+                    fi
+                    ;;
+                DOSBOX_HEADLESS)
+                    value="$(dbh_env "$suffix" "$legacy" "$def")"
+                    if [[ "$(dbh_env DOSBOX_XVFB DOSBOX_XVFB "")" == "1" ]] &&
+                       command -v xvfb-run >/dev/null 2>&1; then
+                        value=0
+                    fi
+                    ;;
+                REQUIRE_HARNESS_STAMP)
+                    value="${DBH_REQUIRE_HARNESS_STAMP:-}"
+                    ;;
+                *)
+                    if [[ "$def" == "present" ]]; then
+                        if [[ -n "$(dbh_env "$suffix" "$legacy" "")" ]]; then
+                            value="present=1"
+                        else
+                            value=""
+                        fi
+                    elif [[ "$def" == "." ]]; then
+                        if [[ "$legacy" == "-" ]]; then
+                            value="${!key:-}"
+                        else
+                            value="$(dbh_env "$suffix" "$legacy" "")"
+                        fi
+                    else
+                        value="$(dbh_env "$suffix" "$legacy" "$def")"
+                    fi
+                    ;;
+            esac
+            _dbh_manifest_kv "$key" "$value"
+        done
+        local kv any=0
+        for kv in ${DBH_GUEST_ENV:-}; do
+            [[ "$kv" == *=* ]] || continue
+            any=1
+            break
+        done
+        if [[ "$any" == 1 ]]; then
+            echo "[guest-env]"
+            for kv in ${DBH_GUEST_ENV:-}; do
+                [[ "$kv" == *=* ]] || continue
+                _dbh_manifest_sanitize "$kv"
+                echo
+            done
+        fi
+    } >> "$file" 2>/dev/null
+}
+
+# dbh_write_env_manifest [run|launch] -- always returns 0; recording
+# must never fail a setup or a launch (warns on stderr instead).
+dbh_write_env_manifest() {
+    _dbh_manifest_enabled || return 0
+    [[ -n "${DBH_LOG_DIR:-}" ]] || return 0
+    local file="$DBH_LOG_DIR/env-manifest.txt"
+    if [[ "${1:-run}" == "launch" ]]; then
+        if [[ ! -f "$file" ]]; then
+            _dbh_manifest_write_run "$file" || _dbh_manifest_warn "$file"
+        fi
+        grep -qx '\[launch\]' "$file" 2>/dev/null && return 0
+        _dbh_manifest_write_launch "$file" || _dbh_manifest_warn "$file"
+    else
+        _dbh_manifest_write_run "$file" || _dbh_manifest_warn "$file"
+    fi
+    return 0
 }
 
 # Verify a consumer executable against its Papers-Please recorded
@@ -896,6 +1082,7 @@ dbh_launch() {
 
     [[ -n "${DBH_RUN_ID:-}" ]] || DBH_RUN_ID="$(dbh_new_run_id dosbox)"
     DBH_RUN_KEY="$DBH_RUN_ID"
+    dbh_write_env_manifest launch
     owner_start="$(dbh_stat_field $$ 20 2>/dev/null || echo 0)"
     # One suffix for the whole triplet: pid/status/registry for a run
     # are visibly a set (Free9x minted three independent $RANDOMs).
