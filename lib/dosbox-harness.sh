@@ -904,10 +904,16 @@ dbh_detect_soundfont() {
 #   1. $DBH_DOSBOX_TREE_BUILD (legacy F9X_DOSBOX_TREE_BUILD) if set --
 #      an explicit override always wins (and a set-but-missing path
 #      probes nothing, exactly as before).
-#   2. The Dependency-Fetcher-pinned fork build at
-#      $DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x (tools/
-#      fetch-dosbox-x.sh; see deps/dosbox-x.pin).
-#   3. The historical default guess ~/Projects/dosbox-x/src/dosbox-x.
+#   2. The machine-shared fetched fork build:
+#      ${DBH_DOSBOX_X_CACHE:-~/.cache/dosbox-harness/dosbox-x}/dosbox-x
+#      (tools/fetch-dosbox-x.sh default dest), used only when its
+#      .pin-commit marker matches deps/dosbox-x.pin's DEP_COMMIT.
+#      Shared across harness checkouts/consumers on this machine and
+#      immune to consumer vendor-tree syncs; built once per commit.
+#   3. A per-harness fetched build at
+#      $DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x (manifest-default
+#      dest; supported for explicit --dest fetches).
+#   4. The historical default guess ~/Projects/dosbox-x/src/dosbox-x.
 # Prints the path only if executable.  DBH_DOSBOX itself (handled by
 # the caller) outranks all of these.
 dbh_probe_tree_binary() {
@@ -916,6 +922,20 @@ dbh_probe_tree_binary() {
     if [[ -n "$cand" ]]; then
         [[ -x "$cand" ]] && printf '%s\n' "$cand"
         return 0
+    fi
+    local cache_root=""
+    cache_root="$(dbh_env DOSBOX_X_CACHE DOSBOX_X_CACHE "")"
+    if [[ -z "$cache_root" && -n "${HOME:-}" ]]; then
+        cache_root="$HOME/.cache/dosbox-harness/dosbox-x"
+    fi
+    if [[ -n "$cache_root" && -x "$cache_root/dosbox-x/src/dosbox-x" ]]; then
+        local pin_commit="" cached_commit=""
+        pin_commit="$(sed -n 's/^DEP_COMMIT=//p' "$DBH_HARNESS_ROOT/deps/dosbox-x.pin" 2>/dev/null | head -n 1)"
+        cached_commit="$(cat "$cache_root/dosbox-x/.pin-commit" 2>/dev/null || true)"
+        if [[ -n "$pin_commit" && "$cached_commit" == "$pin_commit" ]]; then
+            printf '%s\n' "$cache_root/dosbox-x/src/dosbox-x"
+            return 0
+        fi
     fi
     cand="$DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x"
     if [[ -x "$cand" ]]; then

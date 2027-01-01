@@ -357,11 +357,33 @@ mkdir -p "$ROOT/build/dosbox-x/src"
 printf '#!/bin/sh\nexit 0\n' > "$ROOT/build/dosbox-x/src/dosbox-x"
 chmod +x "$ROOT/build/dosbox-x/src/dosbox-x"
 check "fetched fork build preferred over default tree guess" \
-    bash -c 'source "$1/lib/dosbox-harness.sh"; export DBH_PROJECT_ROOT="$1"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD; DBH_DOSBOX_HEADLESS=0 dbh_dosbox_command_init; [[ "${DBH_DOSBOX_COMMAND[0]}" == "$1/build/dosbox-x/src/dosbox-x" ]]' \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; export DBH_PROJECT_ROOT="$1" DBH_DOSBOX_X_CACHE="$1/build/.test-no-cache"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD; DBH_DOSBOX_HEADLESS=0 dbh_dosbox_command_init; [[ "${DBH_DOSBOX_COMMAND[0]}" == "$1/build/dosbox-x/src/dosbox-x" ]]' \
     _ "$ROOT"
 check "explicit DBH_DOSBOX_TREE_BUILD wins over fetched build" \
     env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/bin/true DBH_DOSBOX_HEADLESS=0 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == /bin/true ]]"
+# Machine-shared cache (DBH_DOSBOX_X_CACHE): marker-matched cache wins
+# over the per-project fetched build; a stale marker falls through.
+mkdir -p "$TMP/dbx-cache/dosbox-x/src"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/dbx-cache/dosbox-x/src/dosbox-x"
+chmod +x "$TMP/dbx-cache/dosbox-x/src/dosbox-x"
+printf '%s\n' "$(sed -n 's/^DEP_COMMIT=//p' "$ROOT/deps/dosbox-x.pin" | head -n 1)" \
+    > "$TMP/dbx-cache/dosbox-x/.pin-commit"
+check "shared cache: marker-matched cache preferred over per-project build" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; export DBH_PROJECT_ROOT="$1" DBH_DOSBOX_X_CACHE="$2"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD; DBH_DOSBOX_HEADLESS=0 dbh_dosbox_command_init; [[ "${DBH_DOSBOX_COMMAND[0]}" == "$2/dosbox-x/src/dosbox-x" ]]' \
+    _ "$ROOT" "$TMP/dbx-cache"
+printf 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n' > "$TMP/dbx-cache/dosbox-x/.pin-commit"
+check "shared cache: stale marker falls through to per-project build" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; export DBH_PROJECT_ROOT="$1" DBH_DOSBOX_X_CACHE="$2"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD; DBH_DOSBOX_HEADLESS=0 dbh_dosbox_command_init; [[ "${DBH_DOSBOX_COMMAND[0]}" == "$1/build/dosbox-x/src/dosbox-x" ]]' \
+    _ "$ROOT" "$TMP/dbx-cache"
+if [[ -x "$ROOT/../Dependency-Fetcher/tools/fetch-dep.sh" ]]; then
+    check "fetch wrapper: default dest is the shared cache" \
+        env DBH_DOSBOX_X_CACHE="$TMP/dbx-cache-empty" \
+        bash -c '"$1/tools/fetch-dosbox-x.sh" --check-only 2>&1 | grep -Fq "$2/dosbox-x"' \
+        _ "$ROOT" "$TMP/dbx-cache-empty"
+else
+    echo "ok - Dependency-Fetcher sibling absent, wrapper dest test skipped"
+fi
 rm -rf "$ROOT/build/dosbox-x"
 if [[ -n "$_fetched_backup" ]]; then
     mv "$_fetched_backup" "$ROOT/build/dosbox-x"

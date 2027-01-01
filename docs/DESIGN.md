@@ -63,19 +63,27 @@ Papers-Please's.
 
 The emulator binary itself is a dependency like Papers-Please: our
 fork, <https://github.com/UdderlyEvelyn/dosbox-x>, is pinned in
-`deps/dosbox-x.pin` (Dependency-Fetcher tree mode, gitignored fetch
-output in `build/dosbox-x/`) and fetched/built with
-`tools/fetch-dosbox-x.sh [--build]`. `dbh_probe_tree_binary` prefers
-an explicit `DBH_DOSBOX_TREE_BUILD`, then the fetched build at
-`build/dosbox-x/src/dosbox-x`, then the historical sibling-tree guess;
-`DBH_DOSBOX` outranks all of these, so consumers always keep an
-override path (e.g. Flatpak or a distro build) when they don't want
-the fork. Fetching/building is explicit maintainer work — never a
-launch-time side effect (no new launch failure modes). The fork pin
-exists so harness users automatically get fixes that belong in the
-emulator (currently: `fluid.driver` accepts `sdl2`/`sdl3`, enabling
-the headless-silent SDL-routed FluidSynth described above). Bump the
-pin deliberately: commit the fork fix, re-pin, green gates, commit
+`deps/dosbox-x.pin` (Dependency-Fetcher tree mode) and fetched/built
+with `tools/fetch-dosbox-x.sh [--build]`. The wrapper's default dest
+is a **machine-shared cache**
+(`${DBH_DOSBOX_X_CACHE:-~/.cache/dosbox-harness/dosbox-x}/dosbox-x`),
+not the manifest's per-harness `build/dosbox-x/`: one fetched+built
+tree serves every harness checkout/consumer on the machine, is built
+once per pin commit, and survives consumer vendor-tree syncs (which
+replace the whole vendored harness and would wipe a per-project
+fetched build). `dbh_probe_tree_binary` prefers an explicit
+`DBH_DOSBOX_TREE_BUILD`, then the shared cache (only when its
+`.pin-commit` marker matches the pin — a stale cache from another
+commit is skipped, never silently used), then a per-harness fetched
+build, then the historical sibling-tree guess; `DBH_DOSBOX` outranks
+all of these, so consumers always keep an override path (e.g.
+Flatpak or a distro build) when they don't want the fork.
+Fetching/building is explicit maintainer work — never a launch-time
+side effect (no new launch failure modes). The fork pin exists so
+harness users automatically get fixes that belong in the emulator
+(currently: `fluid.driver` accepts `sdl2`/`sdl3`, enabling the
+headless-silent SDL-routed FluidSynth described above). Bump the pin
+deliberately: commit the fork fix, re-pin, green gates, commit
 harness HEAD.
 
 ## Run-id scheme

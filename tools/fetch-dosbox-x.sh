@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# Fetch the pinned DOSBox-X fork (deps/dosbox-x.pin) into build/dosbox-x/
-# and optionally build it there.  Thin wrapper over Dependency-Fetcher
-# (../Dependency-Fetcher or $DFETCH_ROOT); the generic
-# verify/install/update machinery lives there.
+# Fetch the pinned DOSBox-X fork (deps/dosbox-x.pin) into the shared
+# cache and optionally build it there.  Thin wrapper over
+# Dependency-Fetcher (../Dependency-Fetcher or $DFETCH_ROOT); the
+# generic verify/install/update machinery lives there.
 #
-#   tools/fetch-dosbox-x.sh [--build] [--check-only|--update-pin [COMMIT]|--sync-head|--check-head]
+#   tools/fetch-dosbox-x.sh [--build] [--dest PATH]
+#                           [--check-only|--update-pin [COMMIT]|--sync-head|--check-head]
 #
-# Plain fetch installs the pinned *source* tree (verified, gitignored
-# build output).  --build then builds it in place (autogen + configure
-# + make; needs the usual DOSBox-X build deps: SDL2, FluidSynth dev
-# libraries, autoconf/automake/libtool).  The harness probe prefers
-# build/dosbox-x/src/dosbox-x when executable, so a fetched+built tree
-# becomes the default binary; DBH_DOSBOX / DBH_DOSBOX_TREE_BUILD still
-# override it.  NOTE: after --build the installed tree contains build
-# artifacts, so `check` will report a tree-hash mismatch until the
-# next fetch restores the pristine source — that is expected; the
-# probe only cares that the binary is executable.
+# Default dest is the machine-shared cache
+#   ${DBH_DOSBOX_X_CACHE:-~/.cache/dosbox-harness/dosbox-x}/dosbox-x
+# (not the manifest's build/dosbox-x): one fetched+built tree serves
+# every harness checkout/consumer on this machine, survives consumer
+# vendor-tree syncs, and is rebuilt only when the pin moves.  The
+# harness probe verifies the cache tree's .pin-commit marker against
+# the pin before using it.  --dest overrides the shared default.
+#
+# Plain fetch installs the pinned *source* tree (verified).  --build
+# then builds it in place (autogen + configure --enable-sdl2 + make;
+# needs the usual DOSBox-X build deps: SDL2, FluidSynth dev libraries,
+# autoconf/automake/libtool).  NOTE: after --build the installed tree
+# contains build artifacts, so `check` will report a tree-hash
+# mismatch until the next fetch restores the pristine source — that
+# is expected; the probe only needs the executable + marker.
 set -uo pipefail
 
 HARNESS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,12 +33,15 @@ if [[ ! -x "$CLI" ]]; then
     exit 1
 fi
 
+cache_root="${DBH_DOSBOX_X_CACHE:-${HOME:-}/.cache/dosbox-harness/dosbox-x}"
 cmd="fetch"
 want_build=0
+dest=""
 extra=()
 while (( $# > 0 )); do
     case "$1" in
         --build) want_build=1; shift ;;
+        --dest) [[ $# -ge 2 ]] || { echo "fetch-dosbox-x: --dest needs a value" >&2; exit 2; }; dest="$2"; shift 2 ;;
         --check-only) cmd="check"; shift ;;
         --update-pin) cmd="update-pin"; shift ;;
         --sync-head) cmd="sync-head"; shift ;;
@@ -42,13 +51,13 @@ while (( $# > 0 )); do
     esac
 done
 
-args=(--root "$HARNESS_ROOT" --manifest "$HARNESS_ROOT/deps/dosbox-x.pin")
+[[ -n "$dest" ]] || dest="$cache_root/dosbox-x"
+args=(--root "$HARNESS_ROOT" --manifest "$HARNESS_ROOT/deps/dosbox-x.pin" --dest "$dest")
 "$CLI" "${args[@]}" "$cmd" "${extra[@]}" || exit $?
 
 if [[ "$want_build" == 1 ]]; then
-    dest="$HARNESS_ROOT/build/dosbox-x"
-    [[ -f "$dest/src/dosbox-x" && -x "$dest/src/dosbox-x" ]] && {
-        echo "fetch-dosbox-x: build/dosbox-x/src/dosbox-x already built; skipping build"
+    [[ -x "$dest/src/dosbox-x" ]] && {
+        echo "fetch-dosbox-x: $dest/src/dosbox-x already built; skipping build"
         exit 0
     }
     echo "fetch-dosbox-x: building DOSBox-X in $dest (autogen + configure + make)..."

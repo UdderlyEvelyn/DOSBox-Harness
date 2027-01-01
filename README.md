@@ -96,19 +96,25 @@ fork's fixes (e.g. the `sdl3` FluidSynth driver allowlisted for
 headless-silent guest MIDI) without tracking a separate checkout:
 
 ```sh
-tools/fetch-dosbox-x.sh            # fetch pinned source into build/dosbox-x/
+tools/fetch-dosbox-x.sh            # fetch pinned source into the shared cache
 tools/fetch-dosbox-x.sh --build    # ...and build it there (needs SDL2 +
                                    # FluidSynth dev libs, autotools)
 make fetch-dosbox-x                # same fetch (no build)
 ```
 
-Binary probe order in `dbh_launch`: `DBH_DOSBOX` → fetched build at
-`build/dosbox-x/src/dosbox-x` → `DBH_DOSBOX_TREE_BUILD` (legacy
-default guess `~/Projects/dosbox-x/src/dosbox-x`) → Flatpak. Any of
-the env overrides always wins over the fetched default. Fetching is
-explicit (never at launch time); after `--build`, `check` reports a
-tree-hash mismatch until the next fetch restores the pristine source
-— expected, the probe only needs the executable.
+The default fetch dest is the **machine-shared cache**
+`${DBH_DOSBOX_X_CACHE:-~/.cache/dosbox-harness/dosbox-x}/dosbox-x` —
+one fetched+built tree serves every harness checkout/consumer on the
+machine and survives consumer vendor-tree syncs (which replace the
+whole vendored harness). Binary probe order in `dbh_launch`:
+`DBH_DOSBOX` → explicit `DBH_DOSBOX_TREE_BUILD` → shared cache (only
+when its `.pin-commit` marker matches `deps/dosbox-x.pin`) →
+per-harness `build/dosbox-x/` → legacy default guess
+`~/Projects/dosbox-x/src/dosbox-x` → Flatpak. Env overrides always
+win. Fetching is explicit (never at launch time); after `--build`,
+`check` reports a tree-hash mismatch until the next fetch restores
+the pristine source — expected, the probe only needs the executable
+and the marker.
 
 ## Layout
 
@@ -138,6 +144,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 |---|---|---|
 | `DBH_DOSBOX` | tree-build probe if present, else Flatpak | Binary (word-split, so `flatpak run …` works). |
 | `DBH_DOSBOX_TREE_BUILD` | `~/Projects/dosbox-x/src/dosbox-x` | Default tree-build probe path (only used when `DBH_DOSBOX` is unset); point it at your own build or set `DBH_DOSBOX` directly. |
+| `DBH_DOSBOX_X_CACHE` | `~/.cache/dosbox-harness/dosbox-x` | Machine-shared DOSBox-X fetch cache (see "DOSBox-X binary" above); `tools/fetch-dosbox-x.sh` defaults its dest to `<cache>/dosbox-x`. |
 | `DBH_DOSBOX_HEADLESS` | `1` | `0` = real window/audio. |
 | `DBH_PROJECT_ROOT` | derived from lib location | Root that owns `build/` (stage/logs/registry bases). Set this when sourcing from another project. |
 | `DBH_RUN_DIR` | `<root>/build/dosbox-runs` | Session registry. |
