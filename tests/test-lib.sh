@@ -356,6 +356,23 @@ check "exit status defaults to 0 with no statusfile" \
 # kill_session refuses our own session.
 check_not "kill_session refuses own session" dbh_kill_session "$(dbh_stat_field $$ 4)"
 
+# --- guest env lines + stamped staging -------------------------------------
+check "guest env lines emit declared pairs only" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; out=\"\$(DBH_GUEST_ENV='A=1 B= C=xyz' dbh_guest_env_lines)\"; [[ \"\$out\" == *'set A=1'* && \"\$out\" == *'set B='* && \"\$out\" == *'set C=xyz'* ]]"
+check "guest env lines empty when unset" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; [[ -z \"\$(dbh_guest_env_lines)\" ]]"
+PP_PROJ="$TMP/pp-proj"
+mkdir -p "$PP_PROJ/src" "$PP_PROJ/build"
+printf 'src-v1\n' > "$PP_PROJ/src/main.txt"
+printf 'exe-bytes\n' > "$PP_PROJ/build/app.EXE"
+check "stage_exe stamps and stages fresh artifact" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; pp_stamp_write_recorded '$PP_PROJ/build/app.EXE.stamp' '$PP_PROJ/build/app.EXE.inputs' '$PP_PROJ' file:src/main.txt >/dev/null && dbh_stage_exe app '$PP_PROJ/build/app.EXE' '$PP_PROJ/stage/APP.EXE' '$PP_PROJ/build/app.EXE.stamp' '$PP_PROJ/build/app.EXE.inputs' '$PP_PROJ' './build.sh' && cmp '$PP_PROJ/build/app.EXE' '$PP_PROJ/stage/APP.EXE'"
+printf 'src-v2\n' > "$PP_PROJ/src/main.txt"
+check_not "stage_exe refuses edited-since-build artifact" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_stage_exe app '$PP_PROJ/build/app.EXE' '$PP_PROJ/stage2/APP.EXE' '$PP_PROJ/build/app.EXE.stamp' '$PP_PROJ/build/app.EXE.inputs' '$PP_PROJ' './build.sh'"
+check "stage_exe allow-stale stages anyway" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; PP_ALLOW_STALE=1 dbh_stage_exe app '$PP_PROJ/build/app.EXE' '$PP_PROJ/stage2/APP.EXE' '$PP_PROJ/build/app.EXE.stamp' '$PP_PROJ/build/app.EXE.inputs' '$PP_PROJ' './build.sh'"
+
 if (( fail )); then
     echo "test-lib: FAILURES" >&2
     exit 1

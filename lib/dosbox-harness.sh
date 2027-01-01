@@ -384,6 +384,44 @@ dbh_stage_clone() {
     [[ -d "$dest" ]]
 }
 
+# Guest environment lines for inclusion at the top of a consumer
+# RUN.BAT. DBH_GUEST_ENV is a whitespace-separated KEY=VALUE list
+# (values must not contain spaces -- a DOS SET limitation). Only
+# declared pairs are emitted: leaving a variable unset is how a
+# consumer asks the guest program for its own default/auto behavior,
+# whereas an explicit KEY=0 forces legacy/off semantics in programs
+# that distinguish unset from "0". Batch SET lines also avoid
+# spending DOSBox-X's pre-batch -c command slots (~13 observed
+# fatal). Usage when generating RUN.BAT:
+#   { printf '@echo off\r\n'; dbh_guest_env_lines; ...; }
+dbh_guest_env_lines() {
+    local kv
+    for kv in ${DBH_GUEST_ENV:-}; do
+        [[ "$kv" == *=* ]] || continue
+        printf 'set %s\r\n' "$kv"
+    done
+}
+
+# Verify a consumer executable against its Papers-Please recorded
+# stamp, then stage it. The builder records stamp + item list with
+# pp_stamp_write_recorded (lib/vendor/papers-please.sh); this helper
+# recomputes over the recorded items and refuses stale artifacts
+# (PP_ALLOW_STALE=1 downgrades to a warning, matching PP). Without
+# PP loaded it degrades to a plain copy with a warning. The SRC
+# existence check is part of the PP verdict.
+# Usage: dbh_stage_exe LABEL SRC DEST STAMP INPUTS ROOT HINT
+dbh_stage_exe() {
+    local label="$1" src="$2" dest="$3" stamp="$4" inputs="$5" root="$6" hint="$7"
+    if [[ "${DBH_PP_LOADED:-0}" -eq 1 ]] && declare -F pp_require_recorded >/dev/null 2>&1; then
+        pp_require_recorded "$label" "$stamp" "$inputs" "$root" "$hint" "$src" || return 1
+    else
+        echo "dbh: warning: Papers-Please not loaded; staging $src unverified" >&2
+        [[ -f "$src" ]] || return 1
+    fi
+    mkdir -p "$(dirname "$dest")"
+    cp -f -- "$src" "$dest"
+}
+
 # Copy guest-produced files out of the stage into the preserved log
 # dir.  Call BEFORE dbh_stage_cleanup / stage deletion.  Missing files
 # are not fatal (a crashed guest may produce none of them).

@@ -1,17 +1,15 @@
-# Pinned Papers-Please dependency (Dependency-Fetcher; see
-# tools/fetch-papers-please.sh thin wrapper + deps concept in
-# Dependency-Fetcher/docs/DESIGN.md).  Bump deliberately:
-#   tools/fetch-papers-please.sh --update-pin
-# then commit the manifest + lib/vendor/papers-please.sh together.
-# The vendored file IS committed (DEP_GITIGNORE=0): single-file
-# dependency, so harness clones work offline with the loaded lib.
+# Pinned papers-please dependency (Dependency-Fetcher; see consumer/).
+# Bump deliberately: fetch-dep.sh ... update-pin [COMMIT]
+# then run the consumer gates and commit manifest + vendored tree together
+# (or keep the tree gitignored when DEP_GITIGNORE=1).
 DEP_NAME=papers-please
 DEP_KIND=file
-DEP_COMMIT=ca6728714801eccd8941411bb515f3b1eabf1a60
-DEP_FILE_SHA256=bcfac72c264b5b635b97386c846c794a5dadc4c0d91b58c0a44cd4ef9fcab1e4
+DEP_COMMIT=2cc1a393340d4a48e9a5d695015b499d5ac2e26e
+DEP_FILE_SHA256=6049a3f9302b66a2594af771dd877251f84ba17ab3058b0c88f27e49d1ac4100
 DEP_TARBALL_SHA256=
 DEP_SOURCE_REPO=../Papers-Please
 DEP_FILE=lib/papers-please.sh
 DEP_URL=https://raw.githubusercontent.com/UdderlyEvelyn/Papers-Please/%COMMIT%/lib/papers-please.sh
 DEP_DEST=lib/vendor/papers-please.sh
+DEP_HASH_PATHS=.
 DEP_GITIGNORE=0
