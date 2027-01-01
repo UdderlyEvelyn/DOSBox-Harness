@@ -900,6 +900,103 @@ dbh_detect_soundfont() {
     return 1
 }
 
+# --- DOSBox-X fork shared-cache auto-update ----------------------------------
+# Mirrors the harness's own consumer pattern (Dependency-Fetcher
+# check-head): DBH_HARNESS_ALWAYS_UPDATE=1 (or DFETCH_ALWAYS_UPDATE=1)
+# upgrades a stale-cache notice to fetch+build-or-refuse.  Called from
+# dbh_launch; consumers may also call dbh_ensure_dosbox_x_current at
+# gate entry.  Explicit binary overrides (DBH_DOSBOX /
+# DBH_DOSBOX_TREE_BUILD) always skip it -- the user's chosen binary is
+# never second-guessed.  The fast path (cache marker == pin, binary
+# executable) is two file reads.
+
+_dbh_dosbox_x_cache_root() {
+    local root=""
+    root="$(dbh_env DOSBOX_X_CACHE DOSBOX_X_CACHE "")"
+    if [[ -z "$root" && -n "${HOME:-}" ]]; then
+        root="$HOME/.cache/dosbox-harness/dosbox-x"
+    fi
+    printf '%s' "$root"
+}
+
+_dbh_dosbox_x_pin_commit() {
+    sed -n 's/^DEP_COMMIT=//p' "$DBH_HARNESS_ROOT/deps/dosbox-x.pin" 2>/dev/null | head -n 1
+}
+
+# Print the shared-cache binary path iff it is executable AND its
+# .pin-commit marker matches the pin; otherwise print nothing, rc 1.
+_dbh_dosbox_x_current_binary() {
+    local root="" pin="" cached=""
+    root="$(_dbh_dosbox_x_cache_root)"
+    [[ -n "$root" && -x "$root/dosbox-x/src/dosbox-x" ]] || return 1
+    pin="$(_dbh_dosbox_x_pin_commit)"
+    [[ -n "$pin" ]] || return 1
+    cached="$(cat "$root/dosbox-x/.pin-commit" 2>/dev/null || true)"
+    [[ "$cached" == "$pin" ]] || return 1
+    printf '%s\n' "$root/dosbox-x/src/dosbox-x"
+}
+
+# Once-per-process notice when the sibling fork checkout's HEAD has
+# moved past the pin (maintainer bump signal, Dependency-Fetcher
+# check-head style).  Never mutates the pin from a launch.
+_dbh_dosbox_x_head_notice() {
+    [[ -z "${_DBH_FORK_HEAD_NOTICED:-}" ]] || return 0
+    _DBH_FORK_HEAD_NOTICED=1
+    command -v git >/dev/null 2>&1 || return 0
+    local src="$DBH_HARNESS_ROOT/../dosbox-x"
+    [[ -d "$src/.git" ]] || return 0
+    local pin="" head=""
+    pin="$(_dbh_dosbox_x_pin_commit)"
+    [[ -n "$pin" ]] || return 0
+    head="$(git -C "$src" rev-parse HEAD 2>/dev/null || true)"
+    [[ -n "$head" && "$head" != "$pin" ]] || return 0
+    if git -C "$src" merge-base --is-ancestor "$pin" "$head" 2>/dev/null; then
+        echo "dbh: notice: DOSBox-X fork HEAD ${head:0:12} is newer than pinned ${pin:0:12}; continuing with the pin (maintainers: tools/fetch-dosbox-x.sh --sync-head --build to bump)" >&2
+    else
+        echo "dbh: notice: DOSBox-X fork HEAD ${head:0:12} is NOT a descendant of pinned ${pin:0:12} (history rewrite?); continuing with the pin" >&2
+    fi
+    return 0
+}
+
+_dbh_dosbox_x_update_locked() {
+    local pin="$1" root="$2"
+    _dbh_dosbox_x_current_binary >/dev/null && return 0
+    local fetcher="${DBH_DOSBOX_X_FETCHER:-$DBH_HARNESS_ROOT/tools/fetch-dosbox-x.sh}"
+    if [[ "${DBH_HARNESS_ALWAYS_UPDATE:-}" == "1" || "${DFETCH_ALWAYS_UPDATE:-}" == "1" ]]; then
+        echo "dbh: always-update set: fetching+building DOSBox-X fork ${pin:0:12} into shared cache $root/dosbox-x ..." >&2
+        if [[ -x "$fetcher" ]] && "$fetcher" --dest "$root/dosbox-x" --build && _dbh_dosbox_x_current_binary >/dev/null; then
+            return 0
+        fi
+        echo "dbh: DOSBox-X fork update failed; refusing launch (DBH_HARNESS_ALWAYS_UPDATE=1; unset it or set DBH_DOSBOX to a specific binary)" >&2
+        return 1
+    fi
+    echo "dbh: notice: shared-cache DOSBox-X is stale/missing (pin ${pin:0:12}); continuing with fallback binary. Run tools/fetch-dosbox-x.sh --build or set DBH_HARNESS_ALWAYS_UPDATE=1 to update automatically." >&2
+    return 0
+}
+
+# Ensure the shared-cache DOSBox-X fork build matches deps/dosbox-x.pin.
+# rc 1 only in always-update mode when the update fails (sync-or-refuse,
+# mirroring the consumer harness-update convention); otherwise a notice
+# and rc 0 with fallback binaries still available to the probe.
+dbh_ensure_dosbox_x_current() {
+    [[ -n "$(dbh_env DOSBOX DOSBOX "")" ]] && return 0
+    [[ -n "$(dbh_env DOSBOX_TREE_BUILD DOSBOX_TREE_BUILD "")" ]] && return 0
+    local pin=""
+    pin="$(_dbh_dosbox_x_pin_commit)"
+    [[ -n "$pin" ]] || return 0
+    _dbh_dosbox_x_head_notice
+    _dbh_dosbox_x_current_binary >/dev/null && return 0
+    local root=""
+    root="$(_dbh_dosbox_x_cache_root)"
+    [[ -n "$root" ]] || return 0
+    mkdir -p "$root" 2>/dev/null || true
+    if command -v flock >/dev/null 2>&1 && ( : >>"$root/.update.lock" ) 2>/dev/null; then
+        ( flock -x 9; _dbh_dosbox_x_update_locked "$pin" "$root" ) 9>"$root/.update.lock"
+    else
+        _dbh_dosbox_x_update_locked "$pin" "$root"
+    fi
+}
+
 # Default binary probe, in order:
 #   1. $DBH_DOSBOX_TREE_BUILD (legacy F9X_DOSBOX_TREE_BUILD) if set --
 #      an explicit override always wins (and a set-but-missing path
@@ -923,20 +1020,11 @@ dbh_probe_tree_binary() {
         [[ -x "$cand" ]] && printf '%s\n' "$cand"
         return 0
     fi
-    local cache_root=""
-    cache_root="$(dbh_env DOSBOX_X_CACHE DOSBOX_X_CACHE "")"
-    if [[ -z "$cache_root" && -n "${HOME:-}" ]]; then
-        cache_root="$HOME/.cache/dosbox-harness/dosbox-x"
-    fi
-    if [[ -n "$cache_root" && -x "$cache_root/dosbox-x/src/dosbox-x" ]]; then
-        local pin_commit="" cached_commit=""
-        pin_commit="$(sed -n 's/^DEP_COMMIT=//p' "$DBH_HARNESS_ROOT/deps/dosbox-x.pin" 2>/dev/null | head -n 1)"
-        cached_commit="$(cat "$cache_root/dosbox-x/.pin-commit" 2>/dev/null || true)"
-        if [[ -n "$pin_commit" && "$cached_commit" == "$pin_commit" ]]; then
-            printf '%s\n' "$cache_root/dosbox-x/src/dosbox-x"
-            return 0
-        fi
-    fi
+    local shared=""
+    shared="$(_dbh_dosbox_x_current_binary)" && {
+        printf '%s\n' "$shared"
+        return 0
+    }
     cand="$DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x"
     if [[ -x "$cand" ]]; then
         printf '%s\n' "$cand"
@@ -1103,6 +1191,7 @@ dbh_launch() {
     shift
     local owner_start pidfile statusfile registry setsid_cmd launcher_pid attempt
 
+    dbh_ensure_dosbox_x_current || return 1
     dbh_dosbox_command_init || return 1
     mkdir -p "$(dirname "$log")" "$DBH_RUN_DIR"
     DBH_DOSBOX_LOG="$log"

@@ -453,6 +453,47 @@ check "env manifest: launch var list in sync with README env table" \
     bash -c 'source "$1"; for spec in "${DBH_MANIFEST_LAUNCH_VAR_SPECS[@]}"; do suffix="${spec%%:*}"; grep -Fq "DBH_${suffix}" "$2/README.md" || { echo "missing DBH_${suffix} in README" >&2; exit 1; }; done' \
     _ "$MF_LIB" "$ROOT"
 
+# --- DOSBox-X fork shared-cache auto-update ------------------------------------
+ENS_PIN="$(sed -n 's/^DEP_COMMIT=//p' "$ROOT/deps/dosbox-x.pin" | head -n 1)"
+cat > "$TMP/fake-fetcher.sh" <<EOF
+#!/usr/bin/env bash
+echo "fetched" >> "\$FAKE_FETCH_LOG"
+[[ "\${FAKE_FETCH_FAIL:-0}" == 1 ]] && exit 1
+dest=""
+while (( \$# )); do
+    case "\$1" in
+        --dest) dest="\$2"; shift 2 ;;
+        *) shift ;;
+    esac
+done
+mkdir -p "\$dest/src"
+printf '#!/bin/sh\\nexit 0\\n' > "\$dest/src/dosbox-x"
+chmod +x "\$dest/src/dosbox-x"
+printf '%s\\n' "$ENS_PIN" > "\$dest/.pin-commit"
+EOF
+chmod +x "$TMP/fake-fetcher.sh"
+ENS_COMMON='source "$1"; export DBH_PROJECT_ROOT="$2" DBH_DOSBOX_X_CACHE="$3" DBH_DOSBOX_X_FETCHER="$4" FAKE_FETCH_LOG="$5"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD DBH_HARNESS_ALWAYS_UPDATE DFETCH_ALWAYS_UPDATE'
+check "fork ensure: always-update fetches+builds stale cache" \
+    bash -c "$ENS_COMMON; export DBH_HARNESS_ALWAYS_UPDATE=1; dbh_ensure_dosbox_x_current; rc=\$?; [[ \$rc == 0 && -x \"\$3/dosbox-x/src/dosbox-x\" && -f \"\$5\" ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/ens1" "$TMP/fake-fetcher.sh" "$TMP/ens1.log"
+check "fork ensure: always-update refuses when fetch/build fails" \
+    env FAKE_FETCH_FAIL=1 \
+    bash -c "$ENS_COMMON; export DBH_HARNESS_ALWAYS_UPDATE=1; dbh_ensure_dosbox_x_current; [[ \$? == 1 ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/ens2" "$TMP/fake-fetcher.sh" "$TMP/ens2.log"
+check "fork ensure: stale cache without always-update notices and continues" \
+    bash -c "$ENS_COMMON; dbh_ensure_dosbox_x_current; rc=\$?; [[ \$rc == 0 && ! -e \"\$5\" && ! -e \"\$3/dosbox-x/src/dosbox-x\" ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/ens3" "$TMP/fake-fetcher.sh" "$TMP/ens3.log"
+check "fork ensure: explicit DBH_DOSBOX override skips update entirely" \
+    bash -c "$ENS_COMMON; export DBH_DOSBOX=/bin/true DBH_HARNESS_ALWAYS_UPDATE=1; dbh_ensure_dosbox_x_current; rc=\$?; [[ \$rc == 0 && ! -e \"\$5\" ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/ens4" "$TMP/fake-fetcher.sh" "$TMP/ens4.log"
+mkdir -p "$TMP/ens5/dosbox-x/src"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/ens5/dosbox-x/src/dosbox-x"
+chmod +x "$TMP/ens5/dosbox-x/src/dosbox-x"
+printf '%s\n' "$ENS_PIN" > "$TMP/ens5/dosbox-x/.pin-commit"
+check "fork ensure: current cache is a no-op even with always-update" \
+    bash -c "$ENS_COMMON; export DBH_HARNESS_ALWAYS_UPDATE=1; dbh_ensure_dosbox_x_current; rc=\$?; [[ \$rc == 0 && ! -e \"\$5\" ]]" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/ens5" "$TMP/fake-fetcher.sh" "$TMP/ens5.log"
+
 # --- run wall time -------------------------------------------------------------
 if command -v python3 >/dev/null 2>&1; then
     cat > "$TMP/fake-dosbox-sleep" <<'EOF'

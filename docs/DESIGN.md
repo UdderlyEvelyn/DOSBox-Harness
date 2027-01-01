@@ -86,6 +86,22 @@ headless-silent SDL-routed FluidSynth described above). Bump the pin
 deliberately: commit the fork fix, re-pin, green gates, commit
 harness HEAD.
 
+**Auto-update mirrors the consumer harness pattern.**
+`dbh_ensure_dosbox_x_current` runs at the top of `dbh_launch` (and
+may be called explicitly at consumer gate entries): fast-path when
+the shared-cache marker matches the pin; otherwise, under
+`DBH_HARNESS_ALWAYS_UPDATE=1`/`DFETCH_ALWAYS_UPDATE=1` (the same
+variables that upgrade Dependency-Fetcher `check-head` prompts to
+syncs), it fetches+builds the pinned fork into the shared cache
+under an flock (parallel workers re-check inside the lock and find
+it current) and refuses the launch if the update fails —
+sync-or-refuse, exactly like consumer harness updates. Without the
+variable it prints a notice and continues with the fallback binary.
+Explicit `DBH_DOSBOX`/`DBH_DOSBOX_TREE_BUILD` overrides skip the
+check entirely: a user's chosen binary source is never second-guessed.
+A fork HEAD ahead of the pin produces a once-per-process notice
+(maintainer bump signal); launches never rewrite the pin.
+
 ## Run-id scheme
 
 ```

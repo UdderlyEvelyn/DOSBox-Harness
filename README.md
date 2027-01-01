@@ -111,10 +111,21 @@ whole vendored harness). Binary probe order in `dbh_launch`:
 when its `.pin-commit` marker matches `deps/dosbox-x.pin`) →
 per-harness `build/dosbox-x/` → legacy default guess
 `~/Projects/dosbox-x/src/dosbox-x` → Flatpak. Env overrides always
-win. Fetching is explicit (never at launch time); after `--build`,
-`check` reports a tree-hash mismatch until the next fetch restores
-the pristine source — expected, the probe only needs the executable
-and the marker.
+win. After `--build`, `check` reports a tree-hash mismatch until
+the next fetch restores the pristine source — expected, the probe
+only needs the executable and the marker.
+
+**Auto-update at launch** mirrors the harness's own consumer pattern
+(Dependency-Fetcher `check-head`): `dbh_launch` first calls
+`dbh_ensure_dosbox_x_current`. When the shared cache is stale/missing
+relative to the pin, `DBH_HARNESS_ALWAYS_UPDATE=1` (or
+`DFETCH_ALWAYS_UPDATE=1` — the same variables that upgrade harness
+sync prompts) fetches+builds it automatically and refuses the launch
+if that fails (sync-or-refuse); without it, a notice is printed and
+the run continues with the fallback binary. Explicit `DBH_DOSBOX` /
+`DBH_DOSBOX_TREE_BUILD` overrides skip the check entirely. A
+once-per-process notice also fires when the sibling fork checkout's
+HEAD has moved past the pin (the maintainer bump signal).
 
 ## Layout
 
