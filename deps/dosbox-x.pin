@@ -1,0 +1,14 @@
+# Pinned dosbox-x dependency (Dependency-Fetcher; see consumer/).
+# Bump deliberately: fetch-dep.sh ... update-pin [COMMIT]
+# then run the consumer gates and commit manifest + vendored tree together
+# (or keep the tree gitignored when DEP_GITIGNORE=1).
+DEP_NAME=dosbox-x
+DEP_KIND=tree
+DEP_COMMIT=b4158ce49894de30f4b5f2a5d3da75385bed5a10
+DEP_TREE_SHA256=e0405781a3605b8cdd5f0b2d0d6096caa9b5e3420186b564c42cb427a82b0b44
+DEP_TARBALL_SHA256=
+DEP_SOURCE_REPO=../dosbox-x
+DEP_URL=https://github.com/UdderlyEvelyn/dosbox-x/archive/%COMMIT%.tar.gz
+DEP_DEST=build/dosbox-x
+DEP_HASH_PATHS=.
+DEP_GITIGNORE=1

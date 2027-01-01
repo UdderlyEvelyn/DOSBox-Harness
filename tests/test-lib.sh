@@ -328,22 +328,44 @@ DBH_DOSBOX="flatpak run com.dosbox_x.DOSBox-X" DBH_DOSBOX_HEADLESS=1 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; printf '%s\n' \"\${DBH_DOSBOX_COMMAND[@]}\"" \
     > "$TMP/cmd-flatpak.txt"
 check "flatpak headless env injected after app id" \
-    bash -c 'grep -qx -- "--env=SDL_VIDEODRIVER=dummy" "$1" && grep -qx -- "--env=SDL_AUDIODRIVER=dummy" "$1"' _ "$TMP/cmd-flatpak.txt"
+    bash -c 'grep -qx -- "--env=SDL_VIDEODRIVER=dummy" "$1" && grep -qx -- "--env=SDL_AUDIODRIVER=dummy" "$1" && grep -qx -- "--env=SDL_AUDIO_DRIVER=dummy" "$1"' _ "$TMP/cmd-flatpak.txt"
 DBH_DOSBOX="/bin/true" DBH_DOSBOX_HEADLESS=0 \
     bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == /bin/true ]]" \
     && echo "ok - headless=0 leaves command bare" \
     || { echo "FAIL - headless=0" >&2; fail=1; }
 DBH_DOSBOX="/bin/true" DBH_DOSBOX_HEADLESS=1 \
-    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == env && \${DBH_DOSBOX_COMMAND[1]} == SDL_VIDEODRIVER=dummy && \${DBH_DOSBOX_COMMAND[2]} == SDL_AUDIODRIVER=dummy && \${DBH_DOSBOX_COMMAND[3]} == /bin/true ]]" \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == env && \${DBH_DOSBOX_COMMAND[1]} == SDL_VIDEODRIVER=dummy && \${DBH_DOSBOX_COMMAND[2]} == SDL_AUDIODRIVER=dummy && \${DBH_DOSBOX_COMMAND[3]} == SDL_AUDIO_DRIVER=dummy && \${DBH_DOSBOX_COMMAND[4]} == /bin/true ]]" \
     && echo "ok - direct binary gets env prefix" \
     || { echo "FAIL - direct binary env prefix" >&2; fail=1; }
 
 check "tree-build probe honours DBH_DOSBOX_TREE_BUILD override" \
     env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/bin/true \
-    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[3]} == /bin/true ]]"
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[4]} == /bin/true ]]"
 check "missing tree-build probe falls back to Flatpak" \
     env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/nonexistent/dosbox-x \
-    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == flatpak && \${DBH_DOSBOX_COMMAND[4]} == com.dosbox_x.DOSBox-X ]]"
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == flatpak && \${DBH_DOSBOX_COMMAND[5]} == com.dosbox_x.DOSBox-X ]]"
+# Fetched pinned-fork build (build/dosbox-x/src/dosbox-x) is preferred
+# over the historical default guess; explicit override beats both.
+# Save/restore any real fetched tree at that path: the fake fixture
+# must not destroy a maintainer's fetched DOSBox-X.
+_fetched_backup=""
+if [[ -e "$ROOT/build/dosbox-x" ]]; then
+    _fetched_backup="$TMP/dosbox-x-real-backup"
+    mv "$ROOT/build/dosbox-x" "$_fetched_backup"
+fi
+mkdir -p "$ROOT/build/dosbox-x/src"
+printf '#!/bin/sh\nexit 0\n' > "$ROOT/build/dosbox-x/src/dosbox-x"
+chmod +x "$ROOT/build/dosbox-x/src/dosbox-x"
+check "fetched fork build preferred over default tree guess" \
+    bash -c 'source "$1/lib/dosbox-harness.sh"; export DBH_PROJECT_ROOT="$1"; unset DBH_DOSBOX F9X_DOSBOX DBH_DOSBOX_TREE_BUILD F9X_DOSBOX_TREE_BUILD; DBH_DOSBOX_HEADLESS=0 dbh_dosbox_command_init; [[ "${DBH_DOSBOX_COMMAND[0]}" == "$1/build/dosbox-x/src/dosbox-x" ]]' \
+    _ "$ROOT"
+check "explicit DBH_DOSBOX_TREE_BUILD wins over fetched build" \
+    env -u DBH_DOSBOX -u F9X_DOSBOX DBH_DOSBOX_TREE_BUILD=/bin/true DBH_DOSBOX_HEADLESS=0 \
+    bash -c "source '$ROOT/lib/dosbox-harness.sh'; dbh_dosbox_command_init; [[ \${DBH_DOSBOX_COMMAND[0]} == /bin/true ]]"
+rm -rf "$ROOT/build/dosbox-x"
+if [[ -n "$_fetched_backup" ]]; then
+    mv "$_fetched_backup" "$ROOT/build/dosbox-x"
+fi
 
 # Legacy names still work through the aliases.
 check "f9x alias: is_patched honours F9X_EXCLUSIVE_OK=1" \
@@ -423,6 +445,25 @@ EOF
 else
     echo "ok - python3 absent, perf sleep-fake test skipped"
 fi
+# --- FluidSynth routed through SDL by default ----------------------------------
+cat > "$TMP/fake-dosbox-args" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKE_ARGS_OUT"
+EOF
+chmod +x "$TMP/fake-dosbox-args"
+check "fluid: soundfont launch sets fluid.driver=sdl3 headless (SDL-routed)" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" FAKE_ARGS_OUT=\"\$4\"; $MF_UNSETS; unset DBH_FLUID_DRIVER F9X_FLUID_DRIVER; export DBH_DOSBOX=\"\$3\" DBH_DOSBOX_SF2=\"\$5\"; dbh_run_setup fl1; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_wait_timeout 10; dbh_cleanup; [[ \$rc == 0 ]] && grep -qx 'midi mididevice=fluidsynth' \"\$4\" && grep -qx 'midi fluid.driver=sdl3' \"\$4\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/fake-dosbox-args" "$TMP/fl1.args" "$TMP/test.sf2"
+check "fluid: interactive (headless=0) defaults to pulseaudio" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" FAKE_ARGS_OUT=\"\$4\"; $MF_UNSETS; unset DBH_FLUID_DRIVER F9X_FLUID_DRIVER; export DBH_DOSBOX=\"\$3\" DBH_DOSBOX_SF2=\"\$5\" DBH_DOSBOX_HEADLESS=0; dbh_run_setup fl2b; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_wait_timeout 10; dbh_cleanup; [[ \$rc == 0 ]] && grep -qx 'midi fluid.driver=pulseaudio' \"\$4\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/fake-dosbox-args" "$TMP/fl2b.args" "$TMP/test.sf2"
+check "fluid: DBH_FLUID_DRIVER=pulseaudio restores direct output" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" FAKE_ARGS_OUT=\"\$4\"; $MF_UNSETS; export DBH_DOSBOX=\"\$3\" DBH_DOSBOX_SF2=\"\$5\" DBH_FLUID_DRIVER=pulseaudio; dbh_run_setup fl2; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_wait_timeout 10; dbh_cleanup; [[ \$rc == 0 ]] && grep -qx 'midi fluid.driver=pulseaudio' \"\$4\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/fake-dosbox-args" "$TMP/fl2.args" "$TMP/test.sf2"
+check "fluid: no soundfont -> no fluid.driver set" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" FAKE_ARGS_OUT=\"\$4\"; $MF_UNSETS; unset DBH_DOSBOX_SF2; export DBH_DOSBOX=\"\$3\"; dbh_run_setup fl3; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_wait_timeout 10; dbh_cleanup; [[ \$rc == 0 ]] && ! grep -q 'fluid.driver' \"\$4\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/fake-dosbox-args" "$TMP/fl3.args"
+
 check "perf: summary without a launch omits perf fields" \
     bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" DBH_LOG_DIR=\"\$3\"; unset DBH_LAUNCH_START_NS; mkdir -p \"\$3\"; dbh_write_run_summary 1 0; ! grep -q '^wall_seconds=' \"\$3/summary.txt\"" \
     _ "$MF_LIB" "$TMP/proj" "$TMP/perf-nolaunch"

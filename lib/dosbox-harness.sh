@@ -440,6 +440,7 @@ declare -a DBH_MANIFEST_LAUNCH_VAR_SPECS=(
     "ALLOW_CONCURRENT:DOSBOX_ALLOW_CONCURRENT:."
     "REQUIRE_HARNESS_STAMP:-:."
     "CAPTURE_WAVE:CAPTURE_WAVE:."
+    "FLUID_DRIVER:FLUID_DRIVER:."
     "MCP_PORT:MCP_PORT:."
     "DOSBOX_EXTRA_SETS:DOSBOX_EXTRA_SETS:present"
     "DOSBOX_EXTRA_ARGS:DOSBOX_EXTRA_ARGS:present"
@@ -899,16 +900,29 @@ dbh_detect_soundfont() {
     return 1
 }
 
-# Default tree-build probe: $DBH_DOSBOX_TREE_BUILD (legacy
-# F9X_DOSBOX_TREE_BUILD) if set, else the historical default guess
-# ~/Projects/dosbox-x/src/dosbox-x.  Prints the path only if it is
-# executable; callers override the guess with DBH_DOSBOX_TREE_BUILD
-# or DBH_DOSBOX itself -- no machine layout is assumed beyond this
-# one overridable default.
+# Default binary probe, in order:
+#   1. $DBH_DOSBOX_TREE_BUILD (legacy F9X_DOSBOX_TREE_BUILD) if set --
+#      an explicit override always wins (and a set-but-missing path
+#      probes nothing, exactly as before).
+#   2. The Dependency-Fetcher-pinned fork build at
+#      $DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x (tools/
+#      fetch-dosbox-x.sh; see deps/dosbox-x.pin).
+#   3. The historical default guess ~/Projects/dosbox-x/src/dosbox-x.
+# Prints the path only if executable.  DBH_DOSBOX itself (handled by
+# the caller) outranks all of these.
 dbh_probe_tree_binary() {
     local cand=""
     cand="$(dbh_env DOSBOX_TREE_BUILD DOSBOX_TREE_BUILD "")"
-    [[ -n "$cand" ]] || cand="$HOME/Projects/dosbox-x/src/dosbox-x"
+    if [[ -n "$cand" ]]; then
+        [[ -x "$cand" ]] && printf '%s\n' "$cand"
+        return 0
+    fi
+    cand="$DBH_HARNESS_ROOT/build/dosbox-x/src/dosbox-x"
+    if [[ -x "$cand" ]]; then
+        printf '%s\n' "$cand"
+        return 0
+    fi
+    cand="$HOME/Projects/dosbox-x/src/dosbox-x"
     [[ -x "$cand" ]] && printf '%s\n' "$cand"
 }
 
@@ -941,8 +955,10 @@ dbh_dosbox_is_patched_for_nested_exec() {
 }
 
 # Build DBH_DOSBOX_COMMAND from DBH_DOSBOX/F9X_DOSBOX.
-# Default binary: the tree-build probe (DBH_DOSBOX_TREE_BUILD, default
-# ~/Projects/dosbox-x/src/dosbox-x) when present, else the Flatpak.
+# Default binary: $DBH_DOSBOX, else the fetched pinned fork build
+# (build/dosbox-x, tools/fetch-dosbox-x.sh), else the tree-build probe
+# (DBH_DOSBOX_TREE_BUILD, default ~/Projects/dosbox-x/src/dosbox-x),
+# else the Flatpak.
 # Headless by default (DBH_DOSBOX_HEADLESS=0 to watch): dummy SDL video
 # AND audio drivers -- no display, no host audio-device contention
 # across parallel workers.  For Flatpak the --env flags are inserted
@@ -981,11 +997,15 @@ dbh_dosbox_command_init() {
                 "${DBH_DOSBOX_COMMAND[@]:0:2}"
                 "--env=SDL_VIDEODRIVER=dummy"
                 "--env=SDL_AUDIODRIVER=dummy"
+                "--env=SDL_AUDIO_DRIVER=dummy"
                 "${DBH_DOSBOX_COMMAND[@]:2}"
             )
         else
+            # SDL_AUDIO_DRIVER is the SDL3 spelling (SDL2 uses
+            # SDL_AUDIODRIVER); set both so SDL3-based audio paths
+            # (e.g. libfluidsynth's sdl3 driver) are dummy-silenced too.
             DBH_DOSBOX_COMMAND=(
-                env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "${DBH_DOSBOX_COMMAND[@]}"
+                env SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy "${DBH_DOSBOX_COMMAND[@]}"
             )
         fi
     fi
@@ -1137,7 +1157,26 @@ dbh_launch() {
         sets+=(-set "cpu integration device=true")
     fi
     if [[ -n "${DBH_DOSBOX_SF2:-}" ]]; then
-        sets+=(-set "midi mididevice=fluidsynth" -set "midi fluid.soundfont=$DBH_DOSBOX_SF2")
+        # Route FluidSynth through SDL when headless: DOSBox-X's
+        # MidiHandler_fluidsynth otherwise creates its own PulseAudio
+        # audio driver (upstream midi_synth.h defaults Linux to
+        # pulseaudio), bypassing the headless dummy SDL driver and
+        # making guest MIDI audible in automated runs. Via SDL the
+        # dummy silences it headless. Interactive runs keep the
+        # upstream pulseaudio default; DBH_FLUID_DRIVER always wins.
+        local fluid_driver=""
+        fluid_driver="$(dbh_env FLUID_DRIVER FLUID_DRIVER "")"
+        if [[ -z "$fluid_driver" ]]; then
+            if [[ "$(dbh_env DOSBOX_HEADLESS DOSBOX_HEADLESS 1)" != "0" ]]; then
+                # sdl3: system libfluidsynth (>=2.6) registers "sdl3";
+                # bundled-source builds register "sdl2" instead --
+                # override with DBH_FLUID_DRIVER=sdl2 there.
+                fluid_driver="sdl3"
+            else
+                fluid_driver="pulseaudio"
+            fi
+        fi
+        sets+=(-set "midi mididevice=fluidsynth" -set "midi fluid.soundfont=$DBH_DOSBOX_SF2" -set "midi fluid.driver=$fluid_driver")
         export DBH_MIDI_SYNTH=1
     fi
     v="$(dbh_env DOSBOX_NOSOUND DOSBOX_NOSOUND "")"

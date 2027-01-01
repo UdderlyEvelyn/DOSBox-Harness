@@ -8,13 +8,13 @@
 SHELL := /bin/bash
 SCRIPTS := lib/dosbox-harness.sh tools/run-batch.sh tools/run-parallel.sh \
            tools/cleanup-runs.sh tools/list-runs.sh tools/stage-clone.sh \
-           tools/stamp-harness.sh tools/fetch-papers-please.sh \
+           tools/stamp-harness.sh tools/fetch-papers-please.sh tools/fetch-dosbox-x.sh \
            consumer/fetch-harness.sh \
            lib/vendor/papers-please.sh \
            tests/test-lib.sh tests/test-parallel.sh tests/smoke-dosbox.sh \
            examples/worker-hello.sh examples/run-hello.sh
 
-.PHONY: test smoke demo check syntax clean-runs stamp fetch-papers-please
+.PHONY: test smoke demo check syntax clean-runs stamp fetch-papers-please fetch-dosbox-x
 
 test:
 	./tests/test-lib.sh
@@ -44,3 +44,8 @@ stamp:
 # (fetch-deps style; pin in deps/papers-please.pin).
 fetch-papers-please:
 	./tools/fetch-papers-please.sh --check-only
+
+# Fetch the pinned DOSBox-X fork source into build/dosbox-x/ (no build;
+# use tools/fetch-dosbox-x.sh --build to compile it there).
+fetch-dosbox-x:
+	./tools/fetch-dosbox-x.sh

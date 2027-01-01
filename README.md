@@ -87,6 +87,29 @@ private `TMPDIR` — see `examples/worker-hello.sh` for the pattern.
 Without `--stage-template`, workers manage their own stages and the
 runner only schedules/logs them.
 
+## DOSBox-X binary (our fork, fetched by default)
+
+The harness normally runs our DOSBox-X fork —
+**<https://github.com/UdderlyEvelyn/dosbox-x>** — pinned via
+Dependency-Fetcher (`deps/dosbox-x.pin`), so harness users get the
+fork's fixes (e.g. the `sdl3` FluidSynth driver allowlisted for
+headless-silent guest MIDI) without tracking a separate checkout:
+
+```sh
+tools/fetch-dosbox-x.sh            # fetch pinned source into build/dosbox-x/
+tools/fetch-dosbox-x.sh --build    # ...and build it there (needs SDL2 +
+                                   # FluidSynth dev libs, autotools)
+make fetch-dosbox-x                # same fetch (no build)
+```
+
+Binary probe order in `dbh_launch`: `DBH_DOSBOX` → fetched build at
+`build/dosbox-x/src/dosbox-x` → `DBH_DOSBOX_TREE_BUILD` (legacy
+default guess `~/Projects/dosbox-x/src/dosbox-x`) → Flatpak. Any of
+the env overrides always wins over the fetched default. Fetching is
+explicit (never at launch time); after `--build`, `check` reports a
+tree-hash mismatch until the next fetch restores the pristine source
+— expected, the probe only needs the executable.
+
 ## Layout
 
 | Path | What |
@@ -97,6 +120,7 @@ runner only schedules/logs them.
 | `tools/cleanup-runs.sh` | Reap orphaned sessions (dead owners only; logs preserved). |
 | `tools/list-runs.sh` | Show registered runs: alive/dead, sid, stage, log. |
 | `tools/stage-clone.sh` | CLI for the reflink-clone primitive. |
+| `tools/fetch-dosbox-x.sh` | Fetch (and optionally build) the pinned DOSBox-X fork from `deps/dosbox-x.pin` into `build/dosbox-x/`. |
 | `examples/` | Runnable hello demo (template stage + worker + driver). |
 | `tests/` | `test-lib.sh` (unit), `test-parallel.sh` (fake workers), `smoke-dosbox.sh` (real DOSBox-X, skips without a binary). |
 | `docs/DESIGN.md` | Preserved mechanisms: Free9x → harness mapping, invariants, failure modes. |
@@ -128,6 +152,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_DOSBOX_CYCLES` / `DBH_DOSBOX_MEMSIZE` / `DBH_DOSBOX_CORE` / `DBH_DOSBOX_CPUTYPE` | `max` / `64` / `auto` / unset | Emulator `-set` defaults. |
 | `DBH_DOSBOX_XVFB` | unset | `1` = wrap the launch in a private `xvfb-run` (no dummy-driver injection; never implies `:0`/`:1`). |
 | `DBH_CAPTURE_WAVE=1` | unset | Mixer wave capture into a per-run dir; FLAC-compressed on cleanup. |
+| `DBH_FLUID_DRIVER` | `sdl3` headless, else `pulseaudio` (when FluidSynth enabled) | FluidSynth audio driver (`-set midi fluid.driver=…`): `sdl3` routes guest MIDI through SDL (silent under the headless dummy drivers); `pulseaudio` is DOSBox-X's direct-PipeWire output (upstream Linux default, also the interactive default here). Bundled-fluidsynth DOSBox-X builds register `sdl2` instead of `sdl3` — override with `DBH_FLUID_DRIVER=sdl2`. |
 | `DBH_MCP_PORT` | unset | DOSBox-X MCP/debug server port. |
 | `DBH_DOSBOX_EXTRA_SETS` / `DBH_DOSBOX_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch` (recorded as `present=1` in the env manifest). |
 | `DBH_ENV_MANIFEST` | on | `0` disables the per-run `env-manifest.txt` in the log dir (resolved harness env + declared guest-env pairs; see `docs/ENV-MANIFEST.md`). Any other value, incl. unset, means on. |

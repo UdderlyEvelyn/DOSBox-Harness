@@ -31,7 +31,7 @@ mechanics, consumers own their guest trees.
 | Wave capture in `build/captures/<pid>-<rand>`, FLAC after emulator death | Per-run-id capture dir (`build/captures/<run-id>`), same post-mortem FLAC step in `dbh_cleanup`. |
 | Soundfont detection for FluidSynth MIDI | `dbh_detect_soundfont` (same candidate list; `DBH_SOUNDFONT`/`F9X_SOUNDFONT`). |
 | Headless dummy SDL video (+audio) injection, Flatpak `--env` placement | `dbh_dosbox_command_init`, unchanged logic. |
-| `-set` defaults: memsize/cycles/core, quit-warning off, throttle off, sb16, MCP, cputype, MCB repair, kb integration | `dbh_launch`, same defaults, same env overrides (+ legacy names), plus `DBH_DOSBOX_EXTRA_SETS/ARGS`. |
+| `-set` defaults: memsize/cycles/core, quit-warning off, throttle off, sb16, MCP, cputype, MCB repair, kb integration | `dbh_launch`, same defaults, same env overrides (+ legacy names), plus `DBH_DOSBOX_EXTRA_SETS/ARGS`. FluidSynth (when a soundfont is enabled) defaults to `fluid.driver=sdl3` when headless (`pulseaudio` interactive, `DBH_FLUID_DRIVER` overrides): upstream's handler otherwise creates its own PulseAudio driver bypassing the headless dummy SDL driver, making guest MIDI audible in automated runs. (`sdl3` needs DOSBox-X's fluid-driver allowlist to include it — our fork does; bundled-fluidsynth builds register `sdl2` instead.) |
 | `f9x_dosbox_is_patched` (nested-EXEC capability gate for Free9x's ADR 0014) | `dbh_dosbox_is_patched_for_nested_exec`: a generic capability probe; consumers decide what it gates. |
 | `docs/DOSBOX-HYGIENE.md` (cross-project rules) | `docs/HYGIENE.md`, distilled. Free9x's file stays canonical until Free9x adopts this project. |
 
@@ -58,6 +58,25 @@ stamp gate work in a standalone clone either way, and `papers_please=`
 in registry/summary says which path ran. The fallback is deliberately
 private (`_dbh_fallback_fingerprint`); the public mechanism remains
 Papers-Please's.
+
+## DOSBox-X binary: our fork as a pinned fetch
+
+The emulator binary itself is a dependency like Papers-Please: our
+fork, <https://github.com/UdderlyEvelyn/dosbox-x>, is pinned in
+`deps/dosbox-x.pin` (Dependency-Fetcher tree mode, gitignored fetch
+output in `build/dosbox-x/`) and fetched/built with
+`tools/fetch-dosbox-x.sh [--build]`. `dbh_probe_tree_binary` prefers
+an explicit `DBH_DOSBOX_TREE_BUILD`, then the fetched build at
+`build/dosbox-x/src/dosbox-x`, then the historical sibling-tree guess;
+`DBH_DOSBOX` outranks all of these, so consumers always keep an
+override path (e.g. Flatpak or a distro build) when they don't want
+the fork. Fetching/building is explicit maintainer work — never a
+launch-time side effect (no new launch failure modes). The fork pin
+exists so harness users automatically get fixes that belong in the
+emulator (currently: `fluid.driver` accepts `sdl2`/`sdl3`, enabling
+the headless-silent SDL-routed FluidSynth described above). Bump the
+pin deliberately: commit the fork fix, re-pin, green gates, commit
+harness HEAD.
 
 ## Run-id scheme
 

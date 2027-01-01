@@ -1,3 +1,4 @@
 # Run output: stages, logs, registries, captures -- all run-id keyed
 # under build/.  Nothing here is source.
 build/
+/build/dosbox-x/
