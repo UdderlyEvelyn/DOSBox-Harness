@@ -175,7 +175,7 @@ if [[ -n "$STAGE_TEMPLATE" ]]; then
     STAGE_TEMPLATE="$(cd "$STAGE_TEMPLATE" && pwd)"
 fi
 
-declare -A pids=() statuses=() logs=() stages=() start_times=()
+declare -A pids=() statuses=() logs=() stages=() start_times=() start_ns=() durations_ns=()
 interrupted=0
 
 cleanup_stage() {
@@ -215,6 +215,7 @@ start_worker() {
     logs["$label"]="$log"
     stages["$label"]=""
     start_times["$label"]=$SECONDS
+    start_ns["$label"]="$(date +%s%N)"
     (
         worker_env=(
             DBH_RUN_ID="$DBH_RUN_ID"
@@ -255,6 +256,11 @@ worker_finished() {
     [[ -z "$state" || "$state" == Z* ]]
 }
 
+fmt_secs() { # ns -> seconds with millisecond precision
+    printf '%d.%03d' $(( $1 / 1000000000 )) $(( ($1 % 1000000000) / 1000000 ))
+}
+
+batch_start_ns="$(date +%s%N)"
 index=0
 while (( index < ${#WORKER_LABELS[@]} || ${#pids[@]} > 0 )); do
     while (( ! interrupted && index < ${#WORKER_LABELS[@]} && ${#pids[@]} < JOBS )); do
@@ -276,6 +282,8 @@ while (( index < ${#WORKER_LABELS[@]} || ${#pids[@]} > 0 )); do
         unset 'pids[$label]'
         cleanup_stage "$label"
         finished_any=1
+        now_ns="$(date +%s%N)"
+        durations_ns["$label"]=$(( now_ns - ${start_ns[$label]:-now_ns} ))
         duration=$((SECONDS - ${start_times[$label]:-SECONDS}))
         if (( statuses[$label] == 0 )); then
             echo "run-parallel: PASS $label (${duration}s)"
@@ -287,6 +295,37 @@ while (( index < ${#WORKER_LABELS[@]} || ${#pids[@]} > 0 )); do
 done
 
 trap - INT TERM HUP
+
+# Suite-level performance aggregate (machine-readable perf.txt beside
+# the per-worker logs; the PASS/FAIL lines above keep integer seconds).
+batch_end_ns="$(date +%s%N)"
+slowest_label=""
+slowest_ns=0
+total_ns=0
+for label in "${WORKER_LABELS[@]}"; do
+    d_ns="${durations_ns[$label]:-0}"
+    total_ns=$(( total_ns + d_ns ))
+    if (( d_ns > slowest_ns )); then
+        slowest_ns=$d_ns
+        slowest_label="$label"
+    fi
+done
+avg_ns=0
+(( ${#WORKER_LABELS[@]} > 0 )) && avg_ns=$(( total_ns / ${#WORKER_LABELS[@]} ))
+{
+    printf 'batch_wall_seconds=%s\n' "$(fmt_secs $(( batch_end_ns - batch_start_ns )))"
+    printf 'workers=%d\n' "${#WORKER_LABELS[@]}"
+    printf 'jobs=%d\n' "$JOBS"
+    for label in "${WORKER_LABELS[@]}"; do
+        printf 'worker.%s.wall_seconds=%s\n' "$label" "$(fmt_secs "${durations_ns[$label]:-0}")"
+        printf 'worker.%s.status=%s\n' "$label" "${statuses[$label]:-1}"
+    done
+    printf 'slowest_worker=%s\n' "$slowest_label"
+    printf 'slowest_wall_seconds=%s\n' "$(fmt_secs "$slowest_ns")"
+    printf 'avg_worker_wall_seconds=%s\n' "$(fmt_secs "$avg_ns")"
+} > "$WORK_ROOT/perf.txt" 2>/dev/null \
+    || echo "run-parallel: warning: could not write $WORK_ROOT/perf.txt" >&2
+echo "run-parallel: perf batch_wall=$(fmt_secs $(( batch_end_ns - batch_start_ns )))s slowest=${slowest_label:-none} -> $WORK_ROOT/perf.txt"
 
 overall=0
 (( interrupted )) && overall=1

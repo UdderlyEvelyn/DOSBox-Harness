@@ -409,6 +409,26 @@ check "env manifest: launch var list in sync with README env table" \
     bash -c 'source "$1"; for spec in "${DBH_MANIFEST_LAUNCH_VAR_SPECS[@]}"; do suffix="${spec%%:*}"; grep -Fq "DBH_${suffix}" "$2/README.md" || { echo "missing DBH_${suffix} in README" >&2; exit 1; }; done' \
     _ "$MF_LIB" "$ROOT"
 
+# --- run performance metrics (host process stats) ----------------------------
+if command -v python3 >/dev/null 2>&1; then
+    cat > "$TMP/fake-dosbox-busy" <<'EOF'
+#!/usr/bin/env python3
+import time
+t = time.time()
+while time.time() - t < 1.0:
+    pass
+EOF
+    chmod +x "$TMP/fake-dosbox-busy"
+    check "perf: clean-exit summary records wall/cpu/avg/peak from host stats" \
+        bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; $MF_UNSETS; export DBH_DOSBOX=\"\$3\"; dbh_run_setup perf1; dbh_launch \"\$DBH_LOG_DIR/dosbox-x.log\" -noconfig >/dev/null 2>&1; rc=\$?; dbh_wait_timeout 20; wrc=\$?; dbh_write_run_summary 20 0; dbh_cleanup; s=\"\$DBH_LOG_DIR/summary.txt\"; [[ \$rc == 0 && \$wrc == 0 ]] && awk -F= '/^wall_seconds=/{w=\$2} /^cpu_seconds=/{c=\$2} /^avg_cpu_pct=/{p=\$2} /^peak_rss_kb=/{m=\$2} END{exit !(w>=0.9 && w<15 && c>=0.4 && p>50 && m>1000)}' \"\$s\"" \
+        _ "$MF_LIB" "$TMP/proj" "$TMP/fake-dosbox-busy"
+else
+    echo "ok - python3 absent, perf busy-fake test skipped"
+fi
+check "perf: summary without a launch omits perf fields" \
+    bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\" DBH_LOG_DIR=\"\$3\"; unset DBH_LAUNCH_START_NS; mkdir -p \"\$3\"; dbh_write_run_summary 1 0; ! grep -q '^wall_seconds=' \"\$3/summary.txt\"" \
+    _ "$MF_LIB" "$TMP/proj" "$TMP/perf-nolaunch"
+
 if (( fail )); then
     echo "test-lib: FAILURES" >&2
     exit 1

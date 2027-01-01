@@ -164,6 +164,16 @@ if [[ "$rc" == 0 ]] \
 else
     bad "worker env manifests (rc=$rc workdir3=$workdir3): $out"
 fi
+if [[ -f "$workdir3/perf.txt" ]] \
+   && grep -Eq '^batch_wall_seconds=[0-9]+\.[0-9]{3}$' "$workdir3/perf.txt" \
+   && grep -qx 'workers=2' "$workdir3/perf.txt" \
+   && grep -Eq '^worker\.malpha\.wall_seconds=[0-9]+\.[0-9]{3}$' "$workdir3/perf.txt" \
+   && grep -Eq '^slowest_wall_seconds=[0-9]+\.[0-9]{3}$' "$workdir3/perf.txt"; then
+    note "suite perf.txt aggregates batch/worker wall times"
+else
+    bad "suite perf.txt aggregate (workdir3=$workdir3)"
+    cat "$workdir3/perf.txt" >&2 2>/dev/null || true
+fi
 
 if (( fail )); then
     echo "test-parallel: FAILURES" >&2
