@@ -4,9 +4,10 @@
 # Generalized successor of the parallel half of Free9x's
 # tools/run-regression.sh.  The shape is preserved exactly:
 #
-#   guard  ->  prepare ONCE  ->  clone template per worker  ->  run at
+#   guard  ->  locked prepare ONCE  ->  clone template per worker  ->  run at
 #   most N workers at once  ->  report PASS/FAIL per worker, then dump
-#   every worker log.
+#   every worker log.  The prepare lock (.dbh-prepare.lock) serializes
+#   harness prepare invocations only; workers run unlocked.
 #
 # Nothing is built or staged underneath a live mount: workers never
 # touch the shared template, and the concurrency opt-out
@@ -140,39 +141,68 @@ WORK_ROOT="$WORK_BASE/$DBH_RUN_ID"
 mkdir -p "$WORK_ROOT" || exit 1
 echo "run-parallel: jobs=$JOBS workers=${#WORKER_LABELS[@]} work=$WORK_ROOT"
 
-# An unrelated live session on the template stage aborts before the
-# prepare phase: prepare may restage the shared template, which a
-# live mount must never see.  (Sessions on distinct stages are
-# parallel-safe under the per-stage guard; with no template the
-# guard stays conservative.)
-if [[ -n "$PREPARE_CMD" || -n "$PREPARE_SCRIPT" || -n "$STAGE_TEMPLATE" ]]; then
-    if ! (unset DBH_ALLOW_CONCURRENT DBH_DOSBOX_ALLOW_CONCURRENT F9X_DOSBOX_ALLOW_CONCURRENT
-          dbh_guard_concurrent "${STAGE_TEMPLATE:-}"); then
-        echo "run-parallel: another DOSBox-X session is active; refusing to prepare a parallel run" >&2
-        exit 1
+# Prepare critical section.  The harness prepare lock serializes this
+# batch's prepare against other harness prepare invocations (and any
+# consumer script using dbh_with_prepare_lock).  It is intentionally a
+# different lock file from consumer build locks (e.g. Free9x's
+# build/.build.lock), so consumer locks taken inside --prepare compose
+# as nested sections instead of self-deadlocking.  The lock is released
+# before workers launch; workers and clones never inherit it.
+prepare_guard_and_run() {
+    # An unrelated live session on the template stage aborts before the
+    # prepare phase: prepare may restage the shared template, which a
+    # live mount must never see.  (Sessions on distinct stages are
+    # parallel-safe under the per-stage guard; with no template the
+    # guard stays conservative.)
+    if [[ -n "$PREPARE_CMD" || -n "$PREPARE_SCRIPT" || -n "$STAGE_TEMPLATE" ]]; then
+        if ! (exec 8>&-; unset DBH_ALLOW_CONCURRENT DBH_DOSBOX_ALLOW_CONCURRENT F9X_DOSBOX_ALLOW_CONCURRENT
+              dbh_guard_concurrent "${STAGE_TEMPLATE:-}"); then
+            echo "run-parallel: another DOSBox-X session is active; refusing to prepare a parallel run" >&2
+            return 1
+        fi
     fi
-fi
 
-# Prepare once.
-if [[ -n "$PREPARE_CMD" || -n "$PREPARE_SCRIPT" ]]; then
-    prepare_log="$WORK_ROOT/prepare.log"
-    echo "run-parallel: preparing shared stage (log: $prepare_log)"
-    prepare_rc=0
-    if [[ -n "$PREPARE_SCRIPT" ]]; then
-        "$PREPARE_SCRIPT" >"$prepare_log" 2>&1 || prepare_rc=$?
-    else
-        bash -c "$PREPARE_CMD" >"$prepare_log" 2>&1 || prepare_rc=$?
+    # Prepare once.
+    if [[ -n "$PREPARE_CMD" || -n "$PREPARE_SCRIPT" ]]; then
+        prepare_log="$WORK_ROOT/prepare.log"
+        # stderr, not stdout: stdout is the locked-phase result channel
+        # (canonical template path, last line) captured by the parent.
+        echo "run-parallel: preparing shared stage (log: $prepare_log)" >&2
+        prepare_rc=0
+        if [[ -n "$PREPARE_SCRIPT" ]]; then
+            "$PREPARE_SCRIPT" >"$prepare_log" 2>&1 || prepare_rc=$?
+        else
+            bash -c "$PREPARE_CMD" >"$prepare_log" 2>&1 || prepare_rc=$?
+        fi
+        if (( prepare_rc != 0 )); then
+            echo "run-parallel: prepare phase failed (rc=$prepare_rc); see $prepare_log" >&2
+            tail -30 "$prepare_log" >&2
+            return 1
+        fi
     fi
-    if (( prepare_rc != 0 )); then
-        echo "run-parallel: prepare phase failed (rc=$prepare_rc); see $prepare_log" >&2
-        tail -30 "$prepare_log" >&2
-        exit 1
-    fi
-fi
 
-if [[ -n "$STAGE_TEMPLATE" ]]; then
-    [[ -d "$STAGE_TEMPLATE" ]] || { echo "run-parallel: stage template not found: $STAGE_TEMPLATE" >&2; exit 1; }
+    if [[ -n "$STAGE_TEMPLATE" ]]; then
+        [[ -d "$STAGE_TEMPLATE" ]] || { echo "run-parallel: stage template not found: $STAGE_TEMPLATE" >&2; return 1; }
+        # Final stdout line is the canonical template path; the parent
+        # shell captures it because the locked command runs in a
+        # no-FD8 subshell (see dbh_with_prepare_lock).
+        (cd "$STAGE_TEMPLATE" && pwd)
+    fi
+    return 0
+}
+
+# Canonicalize a pre-existing template before locking (prepare may
+# create it, in which case the locked phase returns its canonical path).
+if [[ -n "$STAGE_TEMPLATE" && -d "$STAGE_TEMPLATE" ]]; then
     STAGE_TEMPLATE="$(cd "$STAGE_TEMPLATE" && pwd)"
+fi
+prepare_rc=0
+prepared_template="$(dbh_with_prepare_lock prepare_guard_and_run)" || prepare_rc=$?
+if (( prepare_rc != 0 )); then
+    exit 1
+fi
+if [[ -n "$prepared_template" ]]; then
+    STAGE_TEMPLATE="$prepared_template"
 fi
 
 declare -A pids=() statuses=() logs=() stages=() start_times=() start_ns=() durations_ns=()

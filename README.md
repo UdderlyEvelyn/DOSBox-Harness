@@ -70,7 +70,7 @@ tools/run-batch.sh --stage /path/to/stage \
     --path 'C:\HX\BIN;C:\APP' \
     --stop-marker 'ALL DONE' --timeout 60
 
-# A parallel batch: prepare once, clone per worker, cap concurrency.
+# A parallel batch: locked prepare once, clone per worker, cap concurrency.
 # (--jobs auto sizes from host CPUs/load/memory -- see dbh_auto_jobs)
 tools/run-parallel.sh --jobs 4 \
     --prepare './tools/build.sh && ./tools/stage.sh' \
@@ -79,6 +79,13 @@ tools/run-parallel.sh --jobs 4 \
     --worker beta=tests/run-beta.sh
 # logs: build/regression-work/<run-id>/{prepare.log,<worker>/{test.log,logs/}}
 ```
+
+The prepare phase is serialized by default with a harness-specific
+lock at `<project>/build/.dbh-prepare.lock` (`DBH_PREPARE_LOCK=0`
+disables; another value is a literal lock path). It is deliberately
+distinct from consumer build locks such as Free9x's
+`build/.build.lock`, so locks taken inside `--prepare` compose
+instead of deadlocking. Workers run unlocked on their private clones.
 
 Workers are ordinary scripts. Under `run-parallel.sh` they receive
 `DBH_STAGE_ROOT` (their private clone), `DBH_LOG_DIR`, `DBH_WORKER_LABEL`,
@@ -175,6 +182,7 @@ honoured as fallbacks (so Free9x scripts keep working — see
 | `DBH_DOSBOX_EXTRA_SETS` / `DBH_DOSBOX_EXTRA_ARGS` | unset | Newline-separated extra `-set` lines / raw args for `dbh_launch` (recorded as `present=1` in the env manifest). |
 | `DBH_ENV_MANIFEST` | on | `0` disables the per-run `env-manifest.txt` in the log dir (resolved harness env + declared guest-env pairs; see `docs/ENV-MANIFEST.md`). Any other value, incl. unset, means on. |
 | `DBH_TEST_TIMINGS` | unset | Shared timings file for `dbh_timing_note` (`kind name seconds` per line, millisecond precision); unset = per-log-dir `timings.txt`. `run-parallel.sh` aggregates worker timing notes onto its `perf.txt` slowest-cases section. |
+| `DBH_PREPARE_LOCK` | `<project>/build/.dbh-prepare.lock` | `run-parallel.sh` prepare-phase lock path; `0` disables. Deliberately distinct from consumer build locks (e.g. Free9x's `build/.build.lock`) so nested consumer locks compose instead of deadlocking. |
 
 ## Maintainer contract
 

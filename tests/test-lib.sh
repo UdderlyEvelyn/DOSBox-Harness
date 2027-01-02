@@ -505,6 +505,18 @@ check "timing_note: no log dir and no env is a silent no-op" \
     bash -c "source \"\$1\"; export DBH_PROJECT_ROOT=\"\$2\"; unset DBH_LOG_DIR DBH_TEST_TIMINGS; dbh_timing_note case x \"\$(date +%s%N)\"; [[ \$? == 0 ]]" \
     _ "$MF_LIB" "$TMP/proj"
 
+# --- prepare lock (distinct from consumer build locks) ------------------------
+PREP_LOCK_COMMON='source "$1"; export DBH_PROJECT_ROOT="$2"; unset DBH_PREPARE_LOCK F9X_PREPARE_LOCK _DBH_PREPARE_LOCK_FD8_HELD _DBH_PREPARE_LOCK_OWNER; _DBH_PREPARE_LOCK_HELD=0; _DBH_PREPARE_LOCK_DEPTH=0'
+check "prepare lock: nested acquire/release is depth-tracked" \
+    bash -c "$PREP_LOCK_COMMON; mkdir -p \"\$2\"; dbh_prepare_lock_acquire; dbh_prepare_lock_acquire; [[ \"\$_DBH_PREPARE_LOCK_DEPTH\" == 2 ]]; dbh_prepare_lock_release; [[ \"\$_DBH_PREPARE_LOCK_HELD\" == 1 ]]; dbh_prepare_lock_release; [[ \"\$_DBH_PREPARE_LOCK_HELD\" == 0 ]]" \
+    _ "$MF_LIB" "$TMP/prep-lock-nested"
+check "prepare lock: DBH_PREPARE_LOCK=0 disables acquisition" \
+    bash -c "$PREP_LOCK_COMMON; export DBH_PREPARE_LOCK=0; mkdir -p \"\$2\"; dbh_prepare_lock_acquire; rc1=\$_DBH_PREPARE_LOCK_HELD; dbh_with_prepare_lock true; rc2=\$?; [[ \"\$rc1\" == 0 && \"\$rc2\" == 0 && ! -e \"\$2/build/.dbh-prepare.lock\" ]]" \
+    _ "$MF_LIB" "$TMP/prep-lock-disabled"
+check "prepare lock: consumer FD9 lock composes inside harness lock" \
+    bash -c "$PREP_LOCK_COMMON; mkdir -p \"\$2\"; dbh_with_prepare_lock bash -c 'exec 9>\"\$1/build/.consumer-test.lock\"; flock -n 9 || exit 3; printf ok > \"\$1/consumer-lock.ok\"' _ \"\$2\"; rc=\$?; [[ \"\$rc\" == 0 && -f \"\$2/consumer-lock.ok\" && -f \"\$2/build/.dbh-prepare.lock\" ]]" \
+    _ "$MF_LIB" "$TMP/prep-lock-consumer"
+
 # --- run wall time -------------------------------------------------------------
 if command -v python3 >/dev/null 2>&1; then
     cat > "$TMP/fake-dosbox-sleep" <<'EOF'

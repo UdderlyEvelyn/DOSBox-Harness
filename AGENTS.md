@@ -13,6 +13,12 @@ Read `README.md` (rules + quick start) and `docs/DESIGN.md`
   distinct stages run concurrently, unknown/legacy stages refuse
   conservatively, and `DBH_ALLOW_CONCURRENT=1` stays the explicit
   opt-out for genuinely shared mounts.
+- **Keep the prepare lock distinct from consumer build locks.** The
+  harness prepare lock is `build/.dbh-prepare.lock`; never reuse a
+  consumer lock filename (e.g. Free9x's `build/.build.lock`) — shared
+  names self-deadlock when consumer scripts lock inside `--prepare`.
+  The harness lock serializes harness prepare invocations only and
+  does not replace consumer-side build locks.
 - **Preserve before delete.** Copy guest logs out of a stage into the
   run-id log dir before deleting the stage. Reaping removes
   registry/pid/status only — never logs.

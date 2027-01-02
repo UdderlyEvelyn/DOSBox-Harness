@@ -110,6 +110,9 @@ F9X_DOSBOX_STATUSFILE=""
 F9X_DOSBOX_REGISTRY=""
 F9X_DOSBOX_CAPTURE_DIR=""
 declare -a F9X_DOSBOX_COMMAND=()
+# Prepare-lock state (see dbh_prepare_lock_acquire/release).
+_DBH_PREPARE_LOCK_HELD=0
+_DBH_PREPARE_LOCK_DEPTH=0
 
 # Print DBH_<name> if set/non-empty, else legacy F9X_<name>, else $3.
 # Usage: dbh_env MEMSIZE DOSBOX_MEMSIZE 64   (suffixes, not full names)
@@ -363,6 +366,125 @@ dbh_stage_cleanup() {
         *) return 0 ;;
     esac
     rm -rf -- "$DBH_STAGE_ROOT"
+}
+
+# --------------------------------------------------------------------------
+# Prepare-phase serialization
+# --------------------------------------------------------------------------
+# run-parallel's prepare command (and any final validation of the
+# shared template it produced) is a single-writer critical section:
+# two prepare invocations racing the same consumer build/staging tree
+# corrupt each other even when neither has a DOSBox session mounted
+# (Free9x incident 2027-01-02, memory #407; generalized here).
+#
+# The harness lock is deliberately DISTINCT from consumer build locks
+# (e.g. Free9x's build/.build.lock): consumers may take their own
+# locks inside the prepare command, including nested same-file locks
+# in their own scripts.  A shared filename would self-deadlock there;
+# separate files compose as nested critical sections.
+#
+# Lock file (default): $DBH_PROJECT_ROOT/build/.dbh-prepare.lock
+# Overrides: DBH_PREPARE_LOCK=0 disables; another value is a literal
+# lock path.  Missing flock or an unwritable lock path fails open
+# (with a warning) rather than failing the run.  Workers never inherit
+# the lock: run-parallel releases it before launching workers, and
+# this helper closes FD 8 in subshells it spawns for the command.
+#
+# Re-entry: depth-tracked in this process, and inherited-FD aware via
+# _DBH_PREPARE_LOCK_FD8_HELD.  A nested call that inherits FD 8 does
+# not reopen the file (separate opens would self-deadlock).
+
+_dbh_prepare_lock_path() {
+    local setting=""
+    setting="$(dbh_env PREPARE_LOCK PREPARE_LOCK "")"
+    if [[ "$setting" == "0" ]]; then
+        return 1
+    fi
+    if [[ -n "$setting" ]]; then
+        printf '%s\n' "$setting"
+    else
+        printf '%s\n' "$DBH_PROJECT_ROOT/build/.dbh-prepare.lock"
+    fi
+}
+
+dbh_prepare_lock_acquire() {
+    local lock_path=""
+    lock_path="$(_dbh_prepare_lock_path)" || return 0
+    if [[ "${_DBH_PREPARE_LOCK_HELD:-0}" == "1" ]]; then
+        _DBH_PREPARE_LOCK_DEPTH=$(( ${_DBH_PREPARE_LOCK_DEPTH:-0} + 1 ))
+        return 0
+    fi
+    if [[ "${_DBH_PREPARE_LOCK_FD8_HELD:-0}" == "1" ]]; then
+        # Inherited FD 8 (same open description): never reopen, and
+        # never claim ownership -- only the opener closes it.
+        _DBH_PREPARE_LOCK_HELD=1
+        _DBH_PREPARE_LOCK_DEPTH=1
+        return 0
+    fi
+    if ! command -v flock >/dev/null 2>&1; then
+        echo "dbh: warning: flock not found; continuing without prepare lock" >&2
+        return 0
+    fi
+    local lock_dir=""
+    lock_dir="$(dirname "$lock_path")"
+    if ! mkdir -p "$lock_dir" 2>/dev/null; then
+        echo "dbh: warning: cannot create prepare-lock directory $lock_dir; continuing without prepare lock" >&2
+        return 0
+    fi
+    if ! { exec 8>"$lock_path"; } 2>/dev/null; then
+        echo "dbh: warning: cannot open prepare lock $lock_path; continuing without prepare lock" >&2
+        return 0
+    fi
+    if ! flock -n 8; then
+        echo "dbh: waiting for prepare lock ($lock_path)..." >&2
+        if ! flock 8; then
+            echo "dbh: warning: could not acquire prepare lock; continuing without it" >&2
+            exec 8>&-
+            return 0
+        fi
+    fi
+    _DBH_PREPARE_LOCK_HELD=1
+    _DBH_PREPARE_LOCK_DEPTH=1
+    _DBH_PREPARE_LOCK_OWNER="$$"
+    export _DBH_PREPARE_LOCK_FD8_HELD=1
+    return 0
+}
+
+dbh_prepare_lock_release() {
+    if [[ "${_DBH_PREPARE_LOCK_HELD:-0}" != "1" ]]; then
+        return 0
+    fi
+    if (( ${_DBH_PREPARE_LOCK_DEPTH:-0} > 1 )); then
+        _DBH_PREPARE_LOCK_DEPTH=$(( _DBH_PREPARE_LOCK_DEPTH - 1 ))
+        return 0
+    fi
+    _DBH_PREPARE_LOCK_HELD=0
+    _DBH_PREPARE_LOCK_DEPTH=0
+    if [[ "${_DBH_PREPARE_LOCK_FD8_HELD:-0}" == "1" && "${_DBH_PREPARE_LOCK_OWNER:-}" == "$$" ]]; then
+        unset _DBH_PREPARE_LOCK_FD8_HELD
+        exec 8>&- 2>/dev/null || true
+    fi
+    return 0
+}
+
+# Run "$@" with the prepare lock held on FD 8.  The command runs in a
+# subshell started with FD 8 closed, so neither the command nor its
+# children can inherit (and accidentally extend) the critical section.
+# A subshell cannot persist assignments, so callers that need a value
+# back (run-parallel's canonicalized template path) should have the
+# command print exactly that value as its final stdout line; see
+# prepare_guard_and_run there.  Exit status is the command's status.
+# With locking disabled/unavailable this is a transparent pass-through.
+dbh_with_prepare_lock() {
+    dbh_prepare_lock_acquire
+    local rc=0
+    if [[ "${_DBH_PREPARE_LOCK_HELD:-0}" == "1" && "${_DBH_PREPARE_LOCK_FD8_HELD:-0}" == "1" ]]; then
+        ( exec 8>&-; "$@" ) || rc=$?
+    else
+        "$@" || rc=$?
+    fi
+    dbh_prepare_lock_release
+    return "$rc"
 }
 
 # Clone a prepared template stage for one worker/run.  Tries a reflink

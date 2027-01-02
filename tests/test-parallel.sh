@@ -40,6 +40,25 @@ cat > "$TMP/workers/prepare.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "prepare ran"
 echo prepared > "$DBH_PROJECT_ROOT/PREPARED.MARKER"
+if [[ -e /proc/$$/fd/8 ]]; then echo "prepare-inherited-fd8" >&2; exit 9; fi
+EOF
+cat > "$TMP/workers/prepare-holder.sh" <<EOF
+#!/usr/bin/env bash
+set -uo pipefail
+: > "$TMP/prepare-holder.ready"
+sleep 2
+echo prepared > "$DBH_PROJECT_ROOT/PREPARED.MARKER"
+EOF
+cat > "$TMP/workers/prepare-waiter.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "prepare ran"
+echo prepared > "$DBH_PROJECT_ROOT/PREPARED.MARKER"
+EOF
+cat > "$TMP/workers/fd8-worker.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+if [[ -e /proc/$$/fd/8 ]]; then echo "worker-inherited-fd8" >&2; exit 9; fi
+echo fd8-clean
 EOF
 cp "$TMP/workers/ok-worker.sh" "$TMP/workers/ok2-worker.sh"
 cat > "$TMP/workers/manifest-worker.sh" <<EOF
@@ -183,6 +202,47 @@ if grep -qx 'slowest_cases_begin' "$workdir3/perf.txt" \
 else
     bad "perf.txt slowest-cases aggregation (workdir3=$workdir3)"
     cat "$workdir3/perf.txt" >&2 2>/dev/null || true
+fi
+
+# --- prepare lock serialization ---------------------------------------------
+if command -v flock >/dev/null 2>&1; then
+    rm -f "$TMP/prepare-holder.ready"
+    "$ROOT/tools/run-parallel.sh" --jobs 1 --no-dump-logs \
+        --work-root "$TMP/work-lock-holder" --prepare-script "$TMP/workers/prepare-holder.sh" \
+        --worker lockholder="$TMP/workers/fd8-worker.sh" >"$TMP/lock-holder.out" 2>&1 &
+    holder_pid=$!
+    for _ in $(seq 1 50); do
+        [[ -f "$TMP/prepare-holder.ready" ]] && break
+        sleep 0.1
+    done
+    out="$("$ROOT/tools/run-parallel.sh" --jobs 1 --no-dump-logs \
+            --work-root "$TMP/work-lock-waiter" --prepare-script "$TMP/workers/prepare-waiter.sh" \
+            --worker lockwaiter="$TMP/workers/fd8-worker.sh" 2>&1)"
+    rc=$?
+    wait "$holder_pid"; holder_rc=$?
+    if [[ "$rc" == 0 && "$holder_rc" == 0 ]] \
+       && case "$out" in *"waiting for prepare lock"*) true ;; *) false ;; esac \
+       && case "$out" in *"PASS lockwaiter"*) true ;; *) false ;; esac; then
+        note "prepare lock serializes a second prepare and prints a waiting notice"
+    else
+        bad "prepare lock serialization (rc=$rc holder_rc=$holder_rc): $out"
+    fi
+
+    out="$("$ROOT/tools/run-parallel.sh" --jobs 1 --no-dump-logs \
+            --work-root "$TMP/work-fd8" --prepare-script "$TMP/workers/prepare.sh" \
+            --worker fd8="$TMP/workers/fd8-worker.sh" 2>&1)"
+    rc=$?
+    workdir_fd8="$(printf '%s\n' "$out" | sed -n 's/.*work=\([^ ]*\).*/\1/p' | head -1)"
+    if [[ "$rc" == 0 ]] \
+       && case "$out" in *"PASS fd8"*) true ;; *) false ;; esac \
+       && ! grep -q "prepare-inherited-fd8" "$workdir_fd8/prepare.log" 2>/dev/null \
+       && ! grep -q "worker-inherited-fd8" "$workdir_fd8/fd8/test.log" 2>/dev/null; then
+        note "prepare and worker processes do not inherit the prepare-lock FD"
+    else
+        bad "prepare-lock FD non-inheritance (rc=$rc workdir=$workdir_fd8): $out"
+    fi
+else
+    echo "ok - flock absent, prepare-lock parallel tests skipped"
 fi
 
 if (( fail )); then

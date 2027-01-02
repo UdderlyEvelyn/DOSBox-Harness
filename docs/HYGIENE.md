@@ -34,7 +34,16 @@ stage inode is a common harmless cause.
 Parallel batches prepare the shared template **once**, verify no
 live session owns the template, then clone per worker; workers run
 on their private clones (the concurrency opt-out is still set there
-as belt-and-braces, but distinct stages no longer need it).
+as belt-and-braces, but distinct stages no longer need it). The
+prepare phase itself is serialized with the harness prepare lock
+(`build/.dbh-prepare.lock`, `DBH_PREPARE_LOCK=0` disables) so two
+prepare invocations cannot restage the same shared tree concurrently.
+That lock is distinct from consumer build locks (e.g. Free9x's
+`build/.build.lock`): separate lock files compose as nested critical
+sections, whereas sharing one file would self-deadlock when a
+consumer script locks inside `--prepare`. The prepare lock does not
+replace consumer build locks, which still protect direct build/stage
+entry points outside the harness prepare phase.
 
 ## Cleanup
 
